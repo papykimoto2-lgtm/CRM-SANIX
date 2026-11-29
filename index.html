@@ -10669,11 +10669,15 @@ async function testSbConnection() {
   syncLog('info','🔌 Test connexion Supabase...');
   updatePill('syncing','Test...');
   try {
-    await withTimeout(sbFetch('crm_deals','GET',null,'?limit=1'), 5000);
+    // Les tables crm_* sont verrouillées pour la clé publique (RLS, aucune politique anon) : on teste la clé via l'API Auth.
+    const res = await withTimeout(fetch(`${SB_CONFIG.url}/auth/v1/settings`, {headers:{'apikey':SB_CONFIG.key}}), 5000);
+    if(!res.ok) throw new Error(res.status===401||res.status===403 ? 'Clé publique refusée (HTTP '+res.status+') — vérifiez la clé publishable/anon' : 'HTTP '+res.status);
+    const st = window.SanixCrmSync && window.SanixCrmSync.status ? window.SanixCrmSync.status() : null;
+    const needLogin = !st || !st.session;
     updateConnDot('connected');
-    updatePill('ok','Connecté');
-    syncLog('ok','✅ Connexion Supabase OK — tables accessibles');
-    showConnMsg('✅ Connexion réussie !','var(--success)');
+    updatePill(needLogin?'pending':'ok', needLogin?'Connexion opérateur requise':'Connecté');
+    syncLog('ok','✅ Serveur et clé OK'+(needLogin?' — session opérateur requise pour synchroniser':''));
+    showConnMsg(needLogin?'✅ Clé valide. Connectez-vous (Directeur commercial IA) pour synchroniser.':'✅ Connexion réussie !','var(--success)',9000);
   } catch(e) {
     updateConnDot('disconnected');
     updatePill('error','Erreur');
