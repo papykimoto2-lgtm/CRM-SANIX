@@ -1,0 +1,5 @@
+**/vendor/**
+shared/vendor/**
+company/vendor/**
+*.min.js
+graphify-out/**
