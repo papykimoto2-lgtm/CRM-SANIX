@@ -74,3 +74,11 @@ Constat du 27/11/2026 : 154 fiches sur 979 sans aucun contact, 834 sans e-mail. 
 - **Écriture :** `ai_abonnement_enrichir_contact` (téléphone au format +225 + 10 chiffres, e-mail valide, **source https obligatoire**, jamais d'écrasement, doublons refusés, 30 par mission) puis report dans la fiche du CRM. `ai_abonnement_contact_introuvable` consigne les recherches vaines.
 - **Suivi :** `ai_contacts_couverture` alimente l'indicateur de la page Clients & Prospects.
 - Le prompt de l'exécuteur (règle 11 bis) est dans `docs/prompt_executeur_abonnement.txt` ; la mission contient aussi la procédure exacte.
+
+## Pack quotidien : chaîne acquisition → conversion (migration `20270105000000_pack_quotidien_contacts.sql`)
+Constat du 29/11/2026 : les agents chassent et notent, mais rien ne déclenchait le premier contact (222 fiches ≥ 50 jamais contactées par l'IA, dont 92 déjà contactées à la main dans le CRM). Chaque jour ouvré, la base crée elle-même trois missions (aucun envoi, tout passe par la file de validation du président) :
+- **Premiers contacts** (`ai_pack_premiers_contacts`, 05 h 35) → `ia_wa_1` : 20 fiches au plus, notées ≥ 50, jamais contactées (IA **ni** historique d'interactions du CRM), joignables par mobile (01/05/07) ou e-mail valide. Les fiches chaudes qui n'ont qu'un fixe sont listées au président dans le point du jour (`a_appeler_telephone_fixe`).
+- **Relances** (`ai_pack_relances`, 05 h 50) → `ia_wa_1` : 15 fiches au plus, contactées par l'IA ou à la main (WhatsApp/e-mail du CRM) sans réponse ; 1re relance après 3 jours, 2e après 4 jours de plus, pas de 3e.
+- **Réponses** (`ai_pack_reponses`, toutes les 2 h, 06 h–17 h) → `ia_nego_1` : réponses entrantes (WhatsApp saisi, e-mail) sans mission créée depuis ; classement, réponse proposée, créneaux réels ou demande de décision, offre sur la grille officielle.
+- Garde-fous : une seule mission ouverte par famille et par agent ; pas de nouveau pack si 20 messages (30 pour les relances) attendent déjà le président ; gouvernance inactive = rien.
+- Parcours du président : le point du jour annonce « N messages prêts » → bureau → « Tout approuver » → les e-mails partent dans la fenêtre d'envoi (08 h–18 h, lun.–sam.), les WhatsApp s'ouvrent d'un clic (lien wa.me) puis sont marqués envoyés ; les réponses sont saisies (`ai_wa_reponse`) ou arrivent par Gmail.
