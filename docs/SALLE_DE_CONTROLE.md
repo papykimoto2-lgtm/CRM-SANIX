@@ -23,6 +23,8 @@ Fenêtre d'affichage en direct de l'activité des agents, pour un second écran,
 
 **Cerveau 3D (vue Mémoire active)** : les souvenirs sont des points posés sur le cortex (jamais dans les hippocampes) et suivent les filtres agent, logiciel et prospect. Hémisphère gauche : souvenirs propres aux agents (ambre) ; hémisphère droit : mémoire partagée (violet) et connaissances validées (vert). Cliquer un agent ou un point ouvre son détail (le plus proche de la caméra d'abord) ; cliquer l'hémisphère ouvre un résumé. Glisser fait tourner le cerveau. Les étiquettes d'agents s'estompent à l'arrière ; `prefers-reduced-motion` arrête la rotation ; si le contexte WebGL est perdu, la salle replie sur le cerveau 2D.
 
+**Légende et faisceaux du cerveau (vue Mémoire active)** : une légende à gauche explique les couleurs des souvenirs (validé vert, à vérifier ambre, partagé violet), des agents (turquoise = au travail ; anneau = score moyen : ≥ 80 vert, 60 à 79 bleu, < 60 orange, non évalué gris), des hémisphères et des hippocampes. Trois faisceaux neuronaux, activables par cases à cocher : agent → hippocampe (doré), agent → ses souvenirs (couleur du souvenir, 6 au plus par agent) et échanges réels entre agents (cyan ; blanc à partir de 3 échanges, d'après le courrier interne récent).
+
 **Jarvis** (Web Speech API du navigateur, sans clé ni service tiers ; Chrome/Edge/Safari) :
 - 🎤 (orbe) : parler une fois ; 🖐 mains libres : dire « Jarvis » pour l'appeler ; 🔊 voix on/off ; saisie au clavier toujours possible.
 - Réponses calculées localement sur les données réelles : situation, fiches du jour / total, qui travaille, blocages, santé, validations, budget, avancement d'un logiciel (« où en est AutoGarage ? »), ce que fait un agent.

@@ -1266,6 +1266,25 @@ $("#wf-journal-kind")?.addEventListener("change", ev => { D.journalKind = ev.tar
 // ───────── Vue 3D (repli 2D si WebGL indisponible ou ?2d) ─────────
 let view3d = null, relationsView = null, relationsMode = false;
 let memoryBrain3d = null;
+// Faisceaux de communication : échanges réels entre agents (courrier interne), regroupés par paire.
+function brainLinks() {
+  const n = new Map();
+  for (const c of D.communications || []) { if (!c.de_agent_id || !c.vers_agent_id || c.de_agent_id === c.vers_agent_id) continue; const k = c.de_agent_id + ">" + c.vers_agent_id; n.set(k, (n.get(k) || 0) + 1); }
+  return [...n].map(([k, count]) => { const [de, vers] = k.split(">"); return { de, vers, n: count }; });
+}
+let brainLegendReady = false;
+function renderBrainLegend(active) {
+  const el = $("#brain-legend"); if (!el) return;
+  el.hidden = !active; if (!active || brainLegendReady) return;
+  brainLegendReady = true;
+  const dot = (c, t) => `<div class="bl-row"><i class="bl-dot" style="--c:${c}"></i><span>${t}</span></div>`, ring = (c, t) => `<div class="bl-row"><i class="bl-ring" style="--c:${c}"></i><span>${t}</span></div>`;
+  const bundle = (k, c, t) => `<label><input type="checkbox" data-bundle="${k}" checked><i class="bl-line" style="--c:${c}"></i><span>${t}</span></label>`;
+  el.innerHTML = '<h4>SOUVENIRS · POINTS SUR LE CORTEX</h4>' + dot("#34D399", "Validé") + dot("#FBBF24", "À vérifier · propre à un agent") + dot("#A78BFA", "Partagé") + '<small>Taille = importance</small>' +
+    '<h4>AGENTS</h4>' + dot("#35E5C0", "Au travail") + dot("#62D9FF", "Disponible") + '<small>Anneau = score moyen des compétences</small>' + ring("#35D89A", "≥ 80") + ring("#50B9FF", "60 à 79") + ring("#FFBD62", "< 60 à renforcer") + ring("#7893AD", "Non évalué") +
+    '<h4>HÉMISPHÈRES</h4><div class="bl-row"><span><b>Gauche</b> : exécution et opérations<br><b>Droit</b> : stratégie et intelligence</span></div>' + dot("#FFC36D", "Hippocampes : mémoire collective") +
+    '<h4>FAISCEAUX NEURONAUX</h4>' + bundle("hippocampe", "#FFC36D", "Agent → hippocampe") + bundle("souvenirs", "#A78BFA", "Agent → ses souvenirs") + bundle("communications", "#7EE7FF", "Échanges entre agents") + '<small>Blanc = 3 échanges ou plus</small>';
+  el.addEventListener("change", (ev) => { const c = ev.target.closest("[data-bundle]"); if (c) memoryBrain3d?.setBundleVisible(c.dataset.bundle, c.checked); });
+}
 function syncMemoryBrain3D() {
   const requested = relationsMode && relationViewMode === "memory";
   if (requested && !memoryBrain3d) {
@@ -1281,8 +1300,9 @@ function syncMemoryBrain3D() {
   }
   const active = requested && !!memoryBrain3d;
   relationsView?.setBrain3D(active);
-  memoryBrain3d?.update({ memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillCatalog: D.skillCatalog || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
+  memoryBrain3d?.update({ links: brainLinks(), memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillCatalog: D.skillCatalog || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
   memoryBrain3d?.setActive(active);
+  renderBrainLegend(active);
 }
 const relationFilters = { agent: "", product: "", prospect: "" };
 function renderRelationAgentOptions() {
