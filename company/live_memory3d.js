@@ -94,7 +94,8 @@ export function createMemoryBrain3D(host){
    const ringRadius=.125+Math.min(ownSkills.length,12)*.004;
    const skillRing=new THREE.Mesh(new THREE.TorusGeometry(ringRadius,.012,8,36),new THREE.MeshBasicMaterial({color:ringColor,transparent:true,opacity:.92}));
    skillRing.position.copy(p);skillRing.rotation.x=Math.PI/2;agentGroup.add(skillRing);
-   const skillState=ownScores.length?Math.round(meanScore)+"/100":(evaluationAccess?"à évaluer":"mesure protégée");\n   const label=makeLabel((a.nom||a.code||"Agent")+" · "+ownSkills.length+" comp. · "+skillState);label.position.copy(p);label.position.y+=.19;agentGroup.add(label);
+   const skillState=ownScores.length?Math.round(meanScore)+"/100":(evaluationAccess?"à évaluer":"mesure protégée");
+   const label=makeLabel((a.nom||a.code||"Agent")+" · "+ownSkills.length+" comp. · "+skillState);label.position.copy(p);label.position.y+=.19;agentGroup.add(label);
    // Aucun faisceau statique : une impulsion lumineuse discrète matérialise ponctuellement l'échange.
    const target=new THREE.Vector3(side*.57,-.48,-.18),mid=p.clone().lerp(target,.5);mid.z+=.24;
    const curve=new THREE.CatmullRomCurve3([p.clone(),mid,target]);
