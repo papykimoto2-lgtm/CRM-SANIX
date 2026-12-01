@@ -156,7 +156,7 @@ export function createMemoryBrain3D(host){
  let yaw=0,pitch=.035,autoRotate=!reduceMotion,pauseUntil=0;
  const ROTATION_PERIOD_MS=45000;
  function resize(){const r=host.getBoundingClientRect(),w=Math.max(1,r.width),h=Math.max(1,r.height);hostH=h;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
- function applyCamera(){const c=cameraSource?.()||{x:0,y:0,scale:1};zoomLevel=clamp(Number(c.scale)||1,.55,3.8);const upp=2*11.8*Math.tan(17*Math.PI/180)/hostH;brain.position.set((Number(c.x)||0)*upp,-(Number(c.y)||0)*upp,0);camera.position.z=11.8/Math.sqrt(zoomLevel);camera.lookAt(0,-.08,0);const inside=smooth(1.25,2.25,zoomLevel);cortexMats.forEach(m=>{m.opacity=.43*(1-inside*.72);m.depthWrite=inside<.55;});}
+ function applyCamera(){const c=cameraSource?.()||{x:0,y:0,scale:1};zoomLevel=clamp(Number(c.scale)||1,.55,8);const upp=2*11.8*Math.tan(17*Math.PI/180)/hostH;brain.position.set((Number(c.x)||0)*upp,-(Number(c.y)||0)*upp,0);camera.position.z=11.8/Math.sqrt(zoomLevel);camera.lookAt(0,-.08,0);const inside=smooth(1.25,2.25,zoomLevel);cortexMats.forEach(m=>{m.opacity=.43*(1-inside*.72);m.depthWrite=inside<.55;});}
  function frame(now){if(!active||disposed||lost)return;const dt=Math.min(64,now-(last||now));last=now;if(autoRotate&&now>=pauseUntil)yaw=(yaw+dt*TAU/ROTATION_PERIOD_MS)%TAU;brain.rotation.set(pitch,yaw,0,"YXZ");applyCamera();const t=now*.00022;if(!reduceMotion)flowParticles.forEach(p=>{const u=(t*.22+p.offset)%1;p.mesh.position.copy(p.curve.getPoint(u));});
   for(const m of agentMeshes){const z=m.mesh.getWorldPosition(tmpV).z,o=clamp((z-.1)/.9,0,1);m.label.material.opacity=o;m.label.visible=o>.05;}
   renderer.render(scene,camera);raf=requestAnimationFrame(frame);}
