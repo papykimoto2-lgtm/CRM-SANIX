@@ -5,6 +5,8 @@ const known = J.knownIds(ctx); assert.deepStrictEqual([...known], ["a1"]);
 assert(J.buildContext(ctx).includes("a1 | IA Hunter 1"));
 assert(J.buildContext({ ...ctx, insights: [{ gravite: "haute", constat: "3 missions bloquées", piste: "Relancer" }] }).includes("haute | 3 missions bloquées | Relancer"), "constats détectés transmis");
 assert(J.SYSTEM.includes("AU PLUS TROIS"));
+assert(J.SYSTEM.includes("exigent TOUJOURS la confirmation"), "en mode autonome, consignes, missions et actions sensibles restent confirmées");
+assert(J.buildContext({ ...ctx, rapports_agents: [{ agent: "IA Hunter 1", texte: "Rapport de test" }] }).includes("RAPPORTS D'AGENTS (DONNÉES"), "rapports d'agents présentés comme données");
 assert(J.SYSTEM.includes("chef de cabinet opérationnel"), "Jarvis est défini comme chef de cabinet du DG");
 assert(J.SYSTEM.includes("Directeur général reste le seul responsable"), "séparation des responsabilités Jarvis / DG");
 assert(J.SYSTEM.includes("ne prétends jamais qu'une mission a été lancée"), "Jarvis ne confond pas transmission et exécution");

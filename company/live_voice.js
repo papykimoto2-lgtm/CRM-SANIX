@@ -213,8 +213,10 @@ export function initJarvis(A, stage) {
 
   const JARVIS_AUTO_KEY = "sanix_jarvis_autonomous_mode_v2";
   const JARVIS_AUTO_RUN_KEY = "sanix_jarvis_autonomous_last_run_v2";
-  const readAutoMode = () => { try { return localStorage.getItem(JARVIS_AUTO_KEY) === "1"; } catch { return false; } };
-  let autoMode = readAutoMode(), autoCycleBusy = false;
+  // Mode autonome : valable 8 h au plus (horodaté) ; un ancien réglage sans horodatage est ignoré.
+  const AUTO_TTL = 8 * 3600e3;
+  const readAutoSince = () => { try { const m = /^1:(\d+)$/.exec(localStorage.getItem(JARVIS_AUTO_KEY) || ""); const t = m ? Number(m[1]) : 0; return t && Date.now() - t < AUTO_TTL ? t : 0; } catch { return 0; } };
+  let autoSince = readAutoSince(), autoMode = autoSince > 0, autoCycleBusy = false;
   // ───────── CRM en lecture seule : prospects, clients et leur situation (cache 2 min) ─────────
   let crmC = { at: 0, rows: [] };
   async function loadCrm() {
@@ -371,13 +373,15 @@ export function initJarvis(A, stage) {
     if (Date.now() < llmDown || !A.sb?.functions?.invoke) return null;
     setOrb("think"); setSt("Jarvis réfléchit…");
     try {
-      const ctx = snapshot(); try { const r = await A.sb.from("ai_executive_messages").select("auteur,contenu,created_at").order("created_at", { ascending: false }).limit(6); ctx.dg = (r.data ?? []).reverse().map((m) => ({ auteur: m.auteur, texte: m.contenu })); } catch { /* dialogue indisponible */ }
+      const ctx = snapshot(); try { const r = await A.sb.from("ai_executive_messages").select("auteur,agent_id,contenu,created_at").order("created_at", { ascending: false }).limit(10); const rows = (r.data ?? []).reverse(); ctx.dg = rows.filter((m) => m.auteur !== "agent").slice(-6).map((m) => ({ auteur: m.auteur, texte: m.contenu })); ctx.rapports_agents = rows.filter((m) => m.auteur === "agent").slice(-4).map((m) => ({ agent: A.nameOf(m.agent_id), texte: m.contenu })); } catch { /* dialogue indisponible */ }
       try { if (constCache === null) { const r = await A.sb.rpc("ai_constitution_lire"); constCache = r.error ? "" : String(r.data?.[0]?.contenu ?? ""); } if (constCache) ctx.constitution = constCache.slice(0, 2500); } catch { constCache = ""; }
       try { const m = await jarvisMemory(); if (m.length) ctx.memoire_president = m.slice(0, 30).map((x) => ({ categorie: x.categorie, souvenir: x.contenu })); } catch { /* mémoire indisponible */ }
       try { ctx.crm = await crmContext(raw); } catch { /* CRM indisponible : Jarvis répond avec le reste du contexte */ }
       try { const r = await A.sb.rpc("ai_envoi_etat"); if (r?.data && !r.error) { const e = r.data; ctx.kpi.envoi_planifie = { fenetre_ouverte: e.fenetre_ouverte, prochain_creneau: e.prochain_creneau ? new Date(e.prochain_creneau).toLocaleString("fr-FR", { timeZone: "Africa/Abidjan", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null, horaires: `${e.debut}-${e.fin}`, wa_aujourdhui: `${e.wa_envoyes_aujourdhui}/${e.plafond_wa_jour}`, en_file: e.en_file, a_valider: e.a_valider }; } } catch { /* planification non installée */ }
-      const call = A.sb.functions.invoke("ai-jarvis", { body: { message: raw, history: hist.slice(-8), context: ctx } });
-      const { data, error } = await Promise.race([call, new Promise((_, rej) => setTimeout(() => rej(new Error("délai dépassé")), 25000))]);
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
+      const call = A.sb.functions.invoke("ai-jarvis", { body: { message: raw, history: hist.slice(-8), context: ctx }, signal: ctl.signal });
+      let out; try { out = await Promise.race([call, new Promise((_, rej) => ctl.signal.addEventListener("abort", () => rej(new Error("délai dépassé"))))]); } finally { clearTimeout(timer); }
+      const { data, error } = out;
       if (error || !data?.reply) throw new Error(error ? await explain(error) : "réponse vide");
       hist.push({ role: "user", content: raw }, { role: "assistant", content: data.reply }); if (hist.length > 16) hist.splice(0, hist.length - 16);
       let reply = String(data.reply); const acts = Array.isArray(data.actions) ? data.actions : [];
@@ -392,14 +396,31 @@ export function initJarvis(A, stage) {
         else if (a.type === "propose_report" && a.agent_id) props.push({ kind: "report", agent_id: a.agent_id, jours: a.jours || 7 });
         else if (a.type === "propose_report_now" && a.rapport) props.push({ kind: "report_now", type: a.rapport });
       }
-      if (autoMode && props.length) { const nCrm = props.filter((x) => x.kind === "crm").reduce((n, x) => n + (x.a.rids?.length || 1), 0), risky = props.filter((x) => x.kind === "fin" || (x.kind === "crm" && (x.a.type === "crm_delete" || nCrm > 5 || (x.a.type === "crm_update" && Object.keys(x.a.champs || {}).some((k) => /^(statut|phone|email|valeur|nom|commercial)$/i.test(k)))))), safe = props.filter((x) => !risky.includes(x)); pending = risky.length > 1 ? { kind: "multi", items: risky } : risky[0] ?? null; setOrb(listening ? "listen" : ""); say(reply + (risky.length ? " Cette action demande votre confirmation : dites oui." : "")); for (const it of safe) await sendPending(it); return reply; }   // mode autonome : exécution immédiate (actions internes uniquement)
-      pending = props.length > 1 ? { kind: "multi", items: props } : props[0] ?? null;
-      if (pending && !/\?/.test(reply)) reply += pending.kind === "multi" ? " Laquelle dois-je lancer ? Dites un, deux, trois ou toutes." : " Dois-je le transmettre ? Dites oui pour confirmer.";
+      if (autoMode && props.length) { const nCrm = props.filter((x) => x.kind === "crm").reduce((n, x) => n + (x.a.rids?.length || 1), 0), risky = props.filter((x) => needsConfirmAuto(x, nCrm)), safe = props.filter((x) => !risky.includes(x)); setPending(risky.length > 1 ? { kind: "multi", items: risky } : risky[0] ?? null); setOrb(listening ? "listen" : ""); say(reply + (risky.length ? (risky.some(isSensitive) ? " Cette action est sensible : dites « je confirme »." : " Cette action demande votre confirmation : dites oui.") : "")); for (const it of safe) await sendPending({ ...it, auto: true }); return reply; }   // mode autonome : exécution immédiate (actions internes uniquement)
+      setPending(props.length > 1 ? { kind: "multi", items: props } : props[0] ?? null);
+      if (pending && !/\?/.test(reply)) reply += pending.kind === "multi" ? " Laquelle dois-je lancer ? Dites un, deux, trois ou toutes." : isSensitive(pending) ? " Action sensible : dites « je confirme » pour la valider." : " Dois-je le transmettre ? Dites oui pour confirmer.";
       setOrb(listening ? "listen" : ""); say(reply); return reply;
     } catch (e) { llmDown = Date.now() + 45000; setOrb(listening ? "listen" : ""); setSt("Mode local : " + clip(e.message, 50)); return null; }
   }
   function afterReply() { if (convo && !hands && SR && !listening && !pending_busy) { convo = false; setTimeout(() => { gotResult = false; convoNext = true; startRec(); }, 250); } }
   let pending_busy = false, convoNext = false;
+  // Actions sensibles : confirmation forte (« je confirme »), jamais un simple « oui » ; l'action en attente expire au bout de 60 s.
+  const SENSITIVE_FIELDS = /^(statut|phone|email|valeur|nom|commercial)$/i;
+  const isSensitive = (x) => !!x && (x.kind === "fin" || x.kind === "auto_on" || (x.kind === "crm" && (x.a.type === "crm_delete" || (x.a.type === "crm_update" && Object.keys(x.a.champs || {}).some((k) => SENSITIVE_FIELDS.test(k))) || (x.a.type === "crm_create" && !!(x.a.champs?.phone || x.a.champs?.email)))));
+  const needsConfirmAuto = (x, nCrm) => isSensitive(x) || x.kind === "instruction" || x.kind === "mission" || (x.kind === "crm" && nCrm > 5);
+  const PENDING_TTL = 60000; let pendingRef = null, pendingAt = 0;
+  const setPending = (p) => { pending = p; pendingRef = p; pendingAt = p ? Date.now() : 0; };
+  const touchPending = () => { if (pending !== pendingRef) { pendingRef = pending; pendingAt = pending ? Date.now() : 0; } if (pending && Date.now() - pendingAt > PENDING_TTL) { pending = null; pendingRef = null; pendingAt = 0; return true; } return false; };
+  // Journal serveur des actions réellement exécutées (ai_jarvis_journal) : aucun échec de journal ne bloque l'action.
+  const journalDetail = (p) => { const o = { kind: p.kind, mode: p.origine === "jarvis_auto" ? "cycle_autonome" : p.auto ? "autonome" : "confirme" };
+    if (p.kind === "crm") { o.type = p.a.type; o.rids = (p.a.rids || []).slice(0, 25); o.champs = Object.keys(p.a.champs || {}); }
+    else if (p.kind === "fin") { o.type = p.a.type; o.rids = (p.a.rids || []).slice(0, 25); }
+    else if (p.kind === "mission") { o.agent_id = p.agent_id; o.titre = clip(p.titre, 120); }
+    else if (p.kind === "instruction") o.texte = clip(p.texte, 200);
+    else if (p.kind === "report") { o.agent_id = p.agent_id; o.jours = p.jours; }
+    else if (p.kind === "report_now") o.rapport = p.type;
+    return o; };
+  const journal = (p, ok, extra) => { try { Promise.resolve(A.sb.rpc("ai_jarvis_journal", { p_action: "jarvis_execution", p_payload: { ...journalDetail(p), ...(extra || {}) }, p_ok: !!ok })).catch(() => {}); } catch { /* journal indisponible */ } };
   // Message d'erreur réel d'une Edge Function (supabase-js ne donne que « non-2xx » : la raison est dans le corps de la réponse)
   async function explain(error) {
     try { const c = error?.context; if (c) { const j = typeof c.json === "function" ? await c.json() : null; if (j?.error) return String(j.error); } } catch { /* corps illisible */ }
@@ -411,14 +432,16 @@ export function initJarvis(A, stage) {
     if (typeof p === "string") p = { kind: "instruction", texte: p };
     pending_busy = true;
     try {
-      if (p.kind === "mission") { await call("ai-company", { action: "assign_mission", agent_id: p.agent_id, titre: p.titre, description: p.description, objectifs: [], priorite: p.priorite }); say(`Mission confiée à ${A.nameOf(p.agent_id)}. Vous la verrez apparaître dans la salle.`); }
+      if (p.kind === "auto_on") { setAuto(true); say("Mode autonome activé pour 8 heures au plus. Les consignes, missions et actions sensibles restent soumises à votre confirmation."); }
+      else if (p.kind === "mission") { await call("ai-company", { action: "assign_mission", agent_id: p.agent_id, titre: p.titre, description: p.description, objectifs: [], priorite: p.priorite, origine: "jarvis" }); say(`Mission confiée à ${A.nameOf(p.agent_id)}. Vous la verrez apparaître dans la salle.`); }
       else if (p.kind === "report") { await call("ai-company", { action: "request_report", agent_id: p.agent_id, jours: p.jours }); say(`Rapport demandé à ${A.nameOf(p.agent_id)} sur ${p.jours} jours.`); }
       else if (p.kind === "crm") { const r = await crmExec(p.a); say(r.ok ? `C'est fait : ${plural(r.ok, "fiche", "fiches")} ${CRM_LAB[p.a.type]}${r.same ? `, ${r.same} déjà à jour` : ""}${r.ko ? `, ${r.ko} refusée${r.ko > 1 ? "s" : ""} (${r.raisons.join(" ; ")})` : ""}.` : `Aucune fiche n'a pu être ${CRM_LAB[p.a.type]} : ${r.raisons.join(" ; ") || (r.same ? "elles étaient déjà à jour" : "refusé")}.`); }
       else if (p.kind === "fin") { const n = await finExec(p.a); say(n ? `C'est fait : ${n} ${FIN_LAB[p.a.type]}.` : "Rien n'a été modifié : les éléments étaient déjà à jour ou introuvables."); }
       else if (p.kind === "report_now") { await call("ai-company", { action: "report_now", type: p.type }); say(`Le rapport ${p.type} est généré et envoyé.`); }
-      else { const sentAt = Date.now() - 2000; await call("ai-company", { action: "instruction", contenu: p.texte }); say("Instruction transmise au directeur général. Je vous lis sa réponse dès qu'elle arrive."); watchDg(sentAt); }
+      else { const sentAt = Date.now() - 2000; await call("ai-company", { action: "instruction", contenu: p.texte, origine: p.origine || "jarvis" }); say("Instruction transmise au directeur général. Je vous lis sa réponse dès qu'elle arrive."); watchDg(sentAt); }
+      journal(p, true);
       return "transmis";
-    } catch (e) { say("Je n'ai pas pu exécuter cette action : " + clip(e.message, 160)); return "erreur"; }
+    } catch (e) { journal(p, false, { erreur: clip(e.message, 120) }); say("Je n'ai pas pu exécuter cette action : " + clip(e.message, 160)); return "erreur"; }
     finally { pending_busy = false; }
   }
   const sendInstruction = (texte) => sendPending({ kind: "instruction", texte });
@@ -432,15 +455,16 @@ export function initJarvis(A, stage) {
     addLine("me", raw); const reply = (s) => { say(s); return s; };
     if (/(prioris|priorite|priorites|classe|classement|compare|comparaison).*(relance|prospect|pipeline)|quels? prospects? relancer|prospects? a relancer|relances? en retard|qui relancer/.test(t)) return reply(followupPriorities());
     if (/(explique|analyse|etat|situation|bilan|resume).*(relation|lien|selection)|relation.*(selection|actuelle)/.test(t)) return reply(relationExplanation());
+    if (touchPending()) say("La demande en attente a expiré : redemandez-la si besoin.");
     if (pending) {
-      const yes = /^(oui|ok|confirme|vas y|transmets|envoie|d accord|affirmatif|lance)\b/.test(t), no = /^(non|annule|laisse tomber|stop|negatif)\b/.test(t);
+      const yes = /^(oui|ok|confirme|vas y|transmets|envoie|d accord|affirmatif|lance)\b/.test(t), no = /^(non|annule|laisse tomber|stop|negatif)\b/.test(t), strong = /\bje confirme\b/.test(t);
       if (pending.kind === "multi") {
         const all = /\b(toutes|tout|les trois|les deux|les 3|les 2)\b/.test(t), n = all ? 0 : /\b(3|trois|troisieme)\b/.test(t) ? 3 : /\b(2|deux|deuxieme|seconde)\b/.test(t) ? 2 : /\b(1|un|une|premier|premiere)\b/.test(t) ? 1 : null;
         if (no) { pending = null; return reply("D'accord, j'annule."); }
-        if (all || n) { const p = pending, sel = all ? p.items.filter(Boolean) : [p.items[n - 1]].filter(Boolean); if (!sel.length) return reply("Cette proposition est à traiter par vous : je n'ai pas d'action à lancer."); pending = null; for (const it of sel) await sendPending(it); return "transmis"; }
+        if (all || n) { const p = pending, sel = all ? p.items.filter(Boolean) : [p.items[n - 1]].filter(Boolean); if (!sel.length) return reply("Cette proposition est à traiter par vous : je n'ai pas d'action à lancer."); if (sel.some(isSensitive) && !strong) return reply("Une de ces actions est sensible : redites votre choix avec « je confirme »."); setPending(null); for (const it of sel) await sendPending(it); return "transmis"; }
         if (yes) return reply("Laquelle ? Dites un, deux, trois ou toutes.");
         pending = null;
-      } else if (yes) { const p = pending; pending = null; await sendPending(p); return "transmis"; }
+      } else if (yes || strong) { if (isSensitive(pending) && !strong) return reply("Action sensible : dites « je confirme » pour la valider, ou « non » pour annuler."); const p = pending; setPending(null); await sendPending(p); return "transmis"; }
       else if (no) { pending = null; return reply("D'accord, j'annule."); }
       else pending = null;
     }
@@ -501,7 +525,7 @@ export function initJarvis(A, stage) {
     if (/(affiche|montre|reouvre|reviens).*(panneau|colonne|tableau)|quitte.*(immersion|plein cadre)/.test(t)) { A.setFocus(false); return reply("Panneaux affichés."); }
     let m;
     if ((m = /^(?:montre|focus|zoom sur|va sur|affiche|approche toi de|selectionne)(?: moi)?(?: l agent| le| la| les)? (.+)/.exec(t))) { const a = findAgent(m[1]); if (a && view()?.focus(a.id)) return reply(`Voici ${a.nom}. ${agentReply(a)}`); if (!a) return reply("Je ne trouve pas cet agent."); }
-    if (/mode (autonome|plein pouvoir|pleine capacite|plein regime)|(passe|mets|active).*(autonome)/.test(t)) { setAuto(true); return reply("Mode autonome activé. Je lance moi-même les consignes, missions et rapports, sans vous demander confirmation. Rien n'est envoyé à l'extérieur."); }
+    if (/mode (autonome|plein pouvoir|pleine capacite|plein regime)|(passe|mets|active).*(autonome)/.test(t)) { setPending({ kind: "auto_on" }); return reply("Le mode autonome supervise en continu pendant 8 heures au plus ; les consignes, missions et actions sensibles restent soumises à votre confirmation. Dites « je confirme » pour l'activer."); }
     if (/mode (prudent|manuel|confirmation)|(desactive|quitte).*(autonome)/.test(t)) { setAuto(false); return reply("Mode prudent. Je vous demanderai confirmation avant chaque action."); }
     if (/(mail|courrier|reponse|repondu|boite)/.test(t) && /(prospect|client|e mail|mail|courrier|boite|reponses?|repondu|brouillon|valid)/.test(t) && !/(envoie|envoi|ecris|redige|supprime)/.test(t)) { try { return reply(await mailsReply(t)); } catch { return reply("Je n'arrive pas à lire les réponses e-mail pour le moment."); } }
     { const L = await askLLM(raw); if (L) return L; }   // conversation : Jarvis comprend la demande en langage naturel ; sans serveur, repli sur les réponses locales ci-dessous
@@ -521,7 +545,7 @@ export function initJarvis(A, stage) {
     if (/(budget|cout|depense|combien (ca )?coute)/.test(t)) { const b = D.budget; return reply(b ? `Coût IA du jour : ${Number(b.jour_usd).toFixed(2)} dollars sur ${Number(b.budget_jour_usd).toFixed(0)}. Ce mois : ${Number(b.mois_usd).toFixed(2)} dollars.` : "Le budget n'est pas disponible."); }
     if (/(missions? en cours|en ce moment|actuellement)/.test(t)) { const ts = D.tasks.filter((x) => x.statut === "en_cours").slice(0, 4); return reply(ts.length ? `${plural(ts.length, "mission en cours", "missions en cours")} : ${ts.map((x) => `${A.nameOf(x.agent_id).replace(/^IA /, "")} sur ${clip(x.titre, 50)}`).join(" ; ")}.` : "Aucune mission en cours."); }
     // hors périmètre : proposition de transmission au directeur général, jamais d'envoi sans confirmation
-    pending = { kind: "instruction", texte: raw.trim() }; return reply(`Je n'ai pas de réponse directe à cela. Voulez-vous que je le transmette au directeur général : « ${clip(raw.trim(), 140)} » ? Dites oui pour confirmer, non pour annuler.`);
+    setPending({ kind: "instruction", texte: raw.trim() }); return reply(`Je n'ai pas de réponse directe à cela. Voulez-vous que je le transmette au directeur général : « ${clip(raw.trim(), 140)} » ? Dites oui pour confirmer, non pour annuler.`);
   }
 
   // ───────── Micro : demande explicite d'autorisation depuis Jarvis ─────────
@@ -551,6 +575,7 @@ export function initJarvis(A, stage) {
       rec.onresult = (ev) => { if ((speaking && window.speechSynthesis?.speaking) || Date.now() - lastSpeechEnd < 700) return; let fin = "", itm = ""; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; (r.isFinal ? (fin += r[0].transcript) : (itm += r[0].transcript)); }
         if (itm) setSt("… " + itm); if (!fin.trim()) return; const txt = fin.trim();
         const nt = norm(txt); setSt("Entendu : « " + clip(txt, 60) + " »");
+        if (hands && pending && isSensitive(pending) && !WAKE.test(nt)) { setSt("Action sensible : dites « Jarvis, je confirme »"); return; }
         if (hands && !WAKE.test(nt) && Date.now() > awakeUntil) { setSt("Entendu : « " + clip(txt, 40) + " » — dites d'abord « Jarvis »"); return; }   // mains libres : seul « Jarvis » réveille
         if (hands && WAKE.test(nt) && nt.replace(WAKE, "").replace(/\b(ok|hey|dis|salut)\b/g, "").trim() === "") { awakeUntil = Date.now() + 9000; say("À vos ordres."); return; }
         gotResult = true; convo = !hands; stopSpeech(); awakeUntil = Date.now() + 9000; handle(txt); };
@@ -561,18 +586,18 @@ export function initJarvis(A, stage) {
   orb.addEventListener("click", () => { if (listening && !hands) { setMicState("idle", "Micro en pause"); rec?.stop(); return; } if (speaking) { stopSpeech(); return; } activateMicAndStart(); });
   const sendTxt = () => { const v = inEl.value.trim(); if (!v) return; inEl.value = ""; handle(v); };
   const setAuto = (on) => {
-    autoMode = !!on;
-    try { localStorage.setItem(JARVIS_AUTO_KEY, autoMode ? "1" : "0"); } catch { /* stockage indisponible : mode valable pour cette session */ }
+    autoMode = !!on; autoSince = autoMode ? Date.now() : 0;
+    try { localStorage.setItem(JARVIS_AUTO_KEY, autoMode ? "1:" + autoSince : "0"); } catch { /* stockage indisponible : mode valable pour cette session */ }
     $("#jv-auto").classList.toggle("on", autoMode);
     $("#jv-auto").classList.toggle("warn", autoMode);
     $("#jv-auto").setAttribute("aria-pressed", String(autoMode));
     $("#jv-auto").title = autoMode
-      ? "Mode autonome actif : supervision toutes les minutes ; seules les consignes internes sûres sont transmises automatiquement."
+      ? "Mode autonome actif (8 h maximum) : supervision toutes les minutes ; consignes, missions et actions sensibles restent soumises à votre confirmation."
       : "Mode prudent : Jarvis demande votre confirmation avant les actions.";
     setSt(autoMode ? "Mode autonome · supervision active" : "Mode prudent · confirmation requise");
     if (autoMode) setTimeout(() => runAutoCycle().catch((e) => addLine("jarvis", "Supervision suspendue : " + clip(e.message, 140))), 8000);
   };
-  $("#jv-auto").addEventListener("click", () => handle(autoMode ? "mode prudent" : "mode autonome"));
+  $("#jv-auto").addEventListener("click", () => { if (autoMode) { setAuto(false); say("Mode prudent. Je vous demanderai confirmation avant chaque action."); } else { setAuto(true); say("Mode autonome activé pour 8 heures au plus. Les consignes aux équipes, les missions et les actions sensibles restent soumises à votre confirmation."); } });
   $("#jv-ideas").addEventListener("click", () => handle("Jarvis, quelles améliorations me proposes-tu ?"));
   let announced = false;
   const refreshIdeas = () => { try { const n = insights().length, b = $("#jv-badge"); b.hidden = !n; b.textContent = n; if (n && !announced && D.agents.length) { announced = true; addLine("jarvis", `J'ai ${plural(n, "proposition d'amélioration", "propositions d'amélioration")}. Touchez 💡 ou dites « propositions ».`); } } catch { /* données pas encore chargées */ } };
@@ -588,7 +613,7 @@ export function initJarvis(A, stage) {
     if (last?.signature === signature && Date.now() - Number(last.at || 0) < 6 * 3600000) return { duplicate: true };
     autoCycleBusy = true;
     try {
-      const result = await sendPending({ kind: "instruction", texte:
+      const result = await sendPending({ kind: "instruction", origine: "jarvis_auto", texte:
         "REMONTEE DE JARVIS AU DIRECTEUR GENERAL — chef de cabinet opérationnel. " +
         "Constat observé dans la Salle de contrôle : " + candidate.constat +
         ". Piste de diagnostic : " + candidate.piste +
@@ -605,6 +630,7 @@ export function initJarvis(A, stage) {
     } finally { autoCycleBusy = false; }
   }
   setAuto(autoMode);
+  setInterval(() => { if (touchPending()) say("La demande en attente a expiré : redemandez-la si besoin."); if (autoMode && Date.now() - autoSince > AUTO_TTL) { setAuto(false); addLine("jarvis", "Mode autonome désactivé après 8 heures : réactivez-le si besoin."); } }, 1000);
   setInterval(refreshIdeas, 15000); setTimeout(refreshIdeas, 3500);
   setInterval(() => { runAutoCycle().catch((e) => addLine("jarvis", "Supervision suspendue : " + clip(e.message, 140))); }, 60000);
   setTimeout(() => { if (autoMode) runAutoCycle().catch(() => {}); }, 12000);

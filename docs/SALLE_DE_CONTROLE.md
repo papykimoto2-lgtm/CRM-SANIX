@@ -78,3 +78,12 @@ Fenêtre d'affichage en direct de l'activité des agents, pour un second écran,
 
 ### Mode autonome
 Jarvis peut transmettre des alertes et demandes de diagnostic internes au DG. Le DG conserve l'autorité de décision et la responsabilité de déléguer. Les communications externes, dépenses, engagements contractuels, suppressions et changements sensibles restent soumis aux règles de gouvernance et aux validations requises.
+
+## Jarvis — garde-fous de confirmation (V3)
+- **Mode autonome limité à 8 h** (horodaté ; un ancien réglage sans horodatage est ignoré) ; l'activation vocale demande « je confirme » ; le bouton ⚡ l'active directement.
+- En mode autonome, seules les actions courantes s'exécutent seules : commandes d'interface, notes et interactions CRM sans champ sensible, rapports, et le cycle de supervision déterministe. **Consignes au DG, missions, statut / nom / téléphone / e-mail / valeur / commercial, création de fiche avec coordonnées, suppressions et actions financières exigent toujours la confirmation.**
+- **Actions sensibles** (CRM sensible, suppression, finance, activation de l'autonomie) : « oui » ne suffit pas, il faut « je confirme » ; en mains libres, le mot d'appel « Jarvis » est obligatoire.
+- L'action en attente **expire au bout de 60 s**.
+- Provenance : une consigne relayée par Jarvis est préfixée « [Transmis par Jarvis sur confirmation du Président] » (ou « [Remontée automatique de Jarvis — sans validation du Président] ») ; une mission « [Proposée par Jarvis, confirmée par le Président] ».
+- **Journal serveur** : chaque action exécutée est consignée dans `ai_actions` (`jarvis_execution` : type, identifiants, noms de champs, mode, jamais les valeurs).
+- Les rapports d'agents arrivent à Jarvis dans une section « données » séparée des échanges avec le DG ; la requête au serveur est annulée au bout de 25 s.
