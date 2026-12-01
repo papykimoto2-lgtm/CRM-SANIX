@@ -11477,16 +11477,20 @@ begin
     raise exception 'Réservé à la direction' using errcode = '42501';
   end if;
   return query
-  select p.id, p.code, p.nom, p.description, p.contenu, p.categorie, p.motif, p.cas_usage, p.tests_proposes, p.conditions_usage, p.statut,
-         a.nom, p.commentaire_validation, p.examine_par, p.created_at
-    from public.ai_skill_proposals p left join public.ai_agents a on a.id = p.propose_par_agent
-   where p.statut in ('soumise', 'en_test')
-  union all
-  (select p.id, p.code, p.nom, p.description, p.contenu, p.categorie, p.motif, p.cas_usage, p.tests_proposes, p.conditions_usage, p.statut,
-          a.nom, p.commentaire_validation, p.examine_par, p.created_at
-     from public.ai_skill_proposals p left join public.ai_agents a on a.id = p.propose_par_agent
-    where p.statut in ('approuvee', 'refusee') order by p.examine_at desc nulls last limit 10)
-  order by 11 in ('soumise', 'en_test') desc, 15 desc;
+  select x.id, x.code, x.nom, x.description, x.contenu, x.categorie, x.motif, x.cas_usage, x.tests_proposes, x.conditions_usage, x.statut,
+         x.agent_nom, x.commentaire_validation, x.examine_par, x.created_at
+    from (
+      select p.id, p.code, p.nom, p.description, p.contenu, p.categorie, p.motif, p.cas_usage, p.tests_proposes, p.conditions_usage, p.statut,
+             a.nom as agent_nom, p.commentaire_validation, p.examine_par, p.created_at
+        from public.ai_skill_proposals p left join public.ai_agents a on a.id = p.propose_par_agent
+       where p.statut in ('soumise', 'en_test')
+      union all
+      (select p.id, p.code, p.nom, p.description, p.contenu, p.categorie, p.motif, p.cas_usage, p.tests_proposes, p.conditions_usage, p.statut,
+              a.nom, p.commentaire_validation, p.examine_par, p.created_at
+         from public.ai_skill_proposals p left join public.ai_agents a on a.id = p.propose_par_agent
+        where p.statut in ('approuvee', 'refusee') order by p.examine_at desc nulls last limit 10)
+    ) x
+   order by (x.statut in ('soumise', 'en_test')) desc, x.created_at desc;
 end $$;
 revoke all on function public.ai_skill_proposals_list() from public, anon;
 grant execute on function public.ai_skill_proposals_list() to authenticated, service_role;
