@@ -11067,7 +11067,7 @@ begin
   v := regexp_replace(v, '(sk-[A-Za-z0-9_-]{10,}|sbp_[A-Za-z0-9]{10,}|eyJ[A-Za-z0-9_-]{20,})', '[secret masqué]', 'g');
   v := regexp_replace(v, '((mot de passe|password|passwd|mdp|token|secret|api[ _-]?key|cle api)\s*[:=]\s*)\S+', '\1[masqué]', 'gi');
   v := regexp_replace(v, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '[e-mail masqué]', 'g');
-  v := regexp_replace(v, '(^|[^0-9])((\+|00)[0-9][0-9 .-]{7,}[0-9]|0[0-9]([ .-]?[0-9]{2}){4})(?![0-9])', '\1[tél. masqué]', 'g');
+  v := regexp_replace(v, '(^|[^0-9])(\+[0-9][0-9 .-]{7,}[0-9]|0[0-9]([ .-]?[0-9]{2}){4})(?![0-9])', '\1[tél. masqué]', 'g');
   new.contenu := left(v, 4000);
   return new;
 end $$;
