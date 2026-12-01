@@ -25,7 +25,7 @@ begin
   returning id into v_agent;
 
   insert into public.ai_skills(code, nom, description, contenu, actif, statut_validation)
-  values (v_skill, 'Compétence test V4', 'Compétence utilisée par le test V4.', 'Méthode de test documentée.', true, 'validee');
+  values (v_skill, 'Compétence test V4', 'Compétence utilisée par le test V4.', 'Méthode de test documentée : contrôler les entrées, vérifier les résultats et conserver les preuves.', true, 'validee');
 
   insert into public.ai_agent_skills(agent_id, skill_code, ordre)
   values (v_agent, v_skill, 1);
