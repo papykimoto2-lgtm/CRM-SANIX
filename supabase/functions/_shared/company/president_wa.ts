@@ -35,7 +35,7 @@ async function traiter(m: WaInbound, phone: string, userId: string | null): Prom
     const ts = new Date(Number(m.timestamp) * 1000);
     // La fenêtre de 24 h s'ouvre à ce message ; les réponses en attente hors fenêtre repartent.
     await db().from("ai_president_whatsapp").update({ last_inbound_at: (Number.isFinite(+ts) ? ts : new Date()).toISOString() }).eq("id", 1);
-    await db().from("ai_executive_messages").update({ wa_statut: "en_attente" }).eq("auteur", "directeur").eq("wa_statut", "hors_fenetre")
+    await db().from("ai_executive_messages").update({ wa_statut: "en_attente" }).in("auteur", ["directeur", "agent"]).eq("wa_statut", "hors_fenetre")
       .gte("created_at", new Date(Date.now() - 3 * 86400e3).toISOString());
 
     const texte = texteEntrant(m);

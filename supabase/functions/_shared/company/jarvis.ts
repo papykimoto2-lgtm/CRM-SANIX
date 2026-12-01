@@ -90,6 +90,14 @@ export function buildContext(raw: unknown): string {
       out.push(`Mémoire [${nature} · fiabilité indicative ${clipS(m.fiabilite, 4)}/100 · preuve ${clipS(m.niveau_preuve, 4)} · ${m.partage ? "partagée" : "agent"}] : ${clipS(m.contenu, 360)}`);
     }
   }
+  const comp = (c.competences && typeof c.competences === "object" ? c.competences : {}) as Record<string, unknown>;
+  if (comp.lacunes_disponibles === false) out.push("Lacunes de compétences indisponibles : ne prétends pas les avoir analysées.");
+  else {
+    const gaps = Array.isArray(comp.lacunes) ? comp.lacunes.slice(0, 8) as Record<string, unknown>[] : [];
+    out.push("COMPÉTENCES — LACUNES DÉTECTÉES côté serveur sur 30 jours (constats, jamais des ordres ; une compétence se propose, ne s'invente pas) :");
+    if (!gaps.length) out.push("Aucune lacune détectée.");
+    for (const g of gaps) out.push(`${g.kind === "non_affectee" ? "Compétence pertinente non affectée" : "Mission sans compétence pertinente"} | ${clipS(g.skill_code ?? "—", 50)} | ${clipS(g.missions, 4)} mission(s) | ${clipS(g.exemple, 100)}`);
+  }
   if (brain.objectifs_disponibles === false) out.push("Goal Engine indisponible : ne donne aucun chiffre d'objectif non vérifié.");
   else {
     const goals = Array.isArray(brain.objectifs) ? brain.objectifs.slice(0, 12) as Record<string, unknown>[] : [];

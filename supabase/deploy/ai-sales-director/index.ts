@@ -1304,6 +1304,7 @@ function activityFor(tool, input) {
     case "consulter_levee_de_fonds":
     case "consulter_indicateurs":
     case "consulter_performance":
+    case "consulter_competences":
       return "analyse_donnees";
     case "send_message":
       return input?.canal === "email" ? "redaction_email" : "conversation_whatsapp";
@@ -1328,6 +1329,7 @@ function activityFor(tool, input) {
     case "evaluer_tache":
     case "convoquer_reunion":
     case "repondre_president":
+    case "proposer_competence":
       return "management";
     case "terminer_mission":
     case "record_appointment_report":

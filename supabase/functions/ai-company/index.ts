@@ -58,6 +58,18 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, task_id: r.task_id }, 202);
     }
 
+    if (action === "skill_review") {
+      // Décision humaine sur une compétence proposée par un agent : l'examinateur est l'opérateur authentifié.
+      const id = typeof body.proposal_id === "string" ? body.proposal_id : "";
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, "Proposition invalide");
+      const decision = body.decision === "approuver" || body.decision === "refuser" ? body.decision : "";
+      if (!decision) throw new HttpError(400, "Décision invalide");
+      const commentaire = typeof body.commentaire === "string" ? body.commentaire.slice(0, 1000) : null;
+      const { data, error } = await db().rpc("ai_skill_review_proposal", { p_proposal_id: id, p_decision: decision, p_examinateur_user: op.user_id, p_commentaire: commentaire });
+      if (error) throw new HttpError(409, error.message);
+      await audit({ agent: "president", action: "skill_review", ok: true, payload: { par: op.user_id, proposal_id: id, decision, resultat: data } });
+      return json(req, { ok: true, resultat: data }, 200);
+    }
     if (action === "assign_mission") return json(req, await assignMission(op, body), 201);
     if (action === "request_report") return json(req, await requestReport(op, body), 201);
 

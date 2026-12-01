@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - fix/parent-task-completion-guard
-      - feat/skills-engine-v4-evidence-evaluation
     paths:
       - "supabase/functions/_shared/**"
       - "supabase/functions/tests/**"
@@ -85,6 +84,15 @@ jobs:
 
       - name: Test d'intégration — évaluation des compétences avec preuves
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/skills_evaluation_test.sql
+
+      - name: Test d'intégration — durcissement de la mémoire des agents
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/memoire_hardening_test.sql
+
+      - name: Test d'intégration — agents experts (périmètre, auteur agent, plafonds)
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/agents_experts_test.sql
+
+      - name: Test d'intégration — plateforme de compétences V6
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/skills_platform_test.sql
 
       - name: Vérifier la migration de garde-fou
         run: |

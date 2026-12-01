@@ -2,6 +2,14 @@
 -- Aucun score automatique, aucune inférence de compétence : seules les compétences explicitement liées
 -- à une mission V3 sont évaluées, après revue explicite par un responsable autorisé dans le moteur.
 
+-- Déduplication préalable : conserve la ligne la plus récente par (mission, compétence).
+delete from public.ai_skill_evaluations e
+using public.ai_skill_evaluations n
+where e.task_id is not null
+  and e.task_id = n.task_id
+  and e.skill_code = n.skill_code
+  and (e.created_at, e.id) < (n.created_at, n.id);
+
 create unique index if not exists ai_skill_evaluations_task_skill_uidx
   on public.ai_skill_evaluations(task_id, skill_code)
   where task_id is not null;
@@ -63,6 +71,7 @@ begin
     order by l.skill_code
   loop
     v_resultat := case
+      when v_task.statut = 'bloquee' then 'non_applicable'
       when v_task.statut <> 'terminee' then 'echec'
       when p_score >= 80 then 'reussi'
       when p_score >= 50 then 'partiel'
@@ -96,8 +105,7 @@ begin
       latence_ms = excluded.latence_ms,
       cout_usd = excluded.cout_usd,
       observations = excluded.observations,
-      preuves = excluded.preuves,
-      created_at = now();
+      preuves = excluded.preuves;
 
     v_count := v_count + 1;
     v_codes := v_codes || jsonb_build_array(v_link.skill_code);

@@ -38,8 +38,12 @@ export async function flushPresidentWhatsApp(): Promise<{ envoyes: number; echec
   const { data: w } = await db().from("ai_president_whatsapp").select("numero, actif, last_inbound_at").eq("id", 1).maybeSingle();
   if (!w?.actif) return res;
   if (!whatsappConfigured()) return res;                       // les messages restent « en_attente » jusqu'à la configuration de l'API
-  const { data: msgs } = await db().from("ai_executive_messages").select("id, contenu").eq("auteur", "directeur").eq("wa_statut", "en_attente").order("id").limit(5);
+  const { data: msgs } = await db().from("ai_executive_messages").select("id, contenu, auteur, agent_id").in("auteur", ["directeur", "agent"]).eq("wa_statut", "en_attente").order("id").limit(5);
+  const agentIds = [...new Set((msgs ?? []).map((m) => m.agent_id).filter(Boolean))] as string[];
+  const { data: noms } = agentIds.length ? await db().from("ai_agents").select("id, nom").in("id", agentIds) : { data: [] };
+  const nomDe = new Map((noms ?? []).map((x: { id: string; nom: string }) => [x.id, x.nom]));
   for (const m of msgs ?? []) {
+    const entete = m.auteur === "agent" ? `*${nomDe.get(m.agent_id) ?? "Agent IA"} · agent IA SANIX (rapport, non émis par le directeur général)*\n` : "*Directeur général IA SANIX*\n";
     const fenetreOuverte = !!w.last_inbound_at && Date.now() - Date.parse(w.last_inbound_at) < FENETRE_MS;
     if (!fenetreOuverte) { await db().from("ai_executive_messages").update({ wa_statut: "hors_fenetre" }).eq("id", m.id).eq("wa_statut", "en_attente"); continue; }
     const { data: pris } = await db().from("ai_executive_messages").update({ wa_statut: "envoi" }).eq("id", m.id).eq("wa_statut", "en_attente").select("id");
@@ -47,7 +51,7 @@ export async function flushPresidentWhatsApp(): Promise<{ envoyes: number; echec
     try {
       let detail = "Envoyé";
       for (const [i, part] of decouper(String(m.contenu)).entries()) {
-        const r = await sendWhatsAppText(w.numero, (i === 0 ? "*Directeur général IA SANIX*\n" : "") + part);
+        const r = await sendWhatsAppText(w.numero, (i === 0 ? entete : "") + part);
         if (!r.ok) throw new Error(r.detail);
         detail = r.detail;
       }
