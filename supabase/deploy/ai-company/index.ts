@@ -3474,7 +3474,7 @@ function companySchemas(departmentIds) {
       skill_codes: arr("Codes exacts des comp\xE9tences valid\xE9es de l'agent destinataire, affich\xE9es dans le brief. Ne rien deviner.")
     }, ["agent_code", "titre", "description", "objectifs", "priorite"]),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'\xE0 la fin de tes sous-missions ou de ta r\xE9union ; tu seras relanc\xE9 avec leurs rapports.", {}),
-    evaluer_tache: T("evaluer_tache", "Note (0-100) le travail termin\xE9 d'un subordonn\xE9.", {
+    evaluer_tache: T("evaluer_tache", "Note (0-100) le travail termin\xE9 d'un subordonn\xE9. La note alimente les comp\xE9tences explicitement li\xE9es \xE0 la mission, avec les preuves disponibles.", {
       task_id: str(),
       note: int("0-100"),
       commentaire: str()
@@ -4005,7 +4005,13 @@ var IMPL = {
     const mine = t.donneur_agent_id === ctx.agent.id || ctx.org.descendants(ctx.agent.id).has(t.agent_id);
     if (!mine) throw new Error("Autorit\xE9 insuffisante pour \xE9valuer cette mission");
     const note = num(i.note, 0, 100, 0), commentaire = txt(i.commentaire, 2e3, "commentaire", 3);
-    await db().from("ai_agent_tasks").update({ evaluation: note, evaluation_commentaire: commentaire }).eq("id", t.id);
+    const { data: skillEval, error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
+      p_task_id: t.id,
+      p_score: note,
+      p_commentaire: commentaire,
+      p_evaluator_agent_id: ctx.agent.id
+    });
+    if (skillEvalError) throw new Error("Enregistrement de l'\xE9valuation des comp\xE9tences impossible : " + skillEvalError.message);
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id,
       vers_agent_id: t.agent_id,
