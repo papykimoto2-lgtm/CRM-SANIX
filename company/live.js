@@ -5,7 +5,8 @@
 import { SUPABASE_DEFAULT } from "./config.js";
 import { initJarvis } from "./live_voice.js";
 import { createProspectRelations } from "./live_relations.js";
-import { createMemoryBrain3D } from "./live_memory3d.js";\nimport { initSkillsPanel } from "./live_skills.js";
+import { createMemoryBrain3D } from "./live_memory3d.js";
+import { initSkillsPanel } from "./live_skills.js";
 
 const $ = (s) => document.querySelector(s);
 const LS = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -760,7 +761,13 @@ function renderExecutiveCommandCenter() {
   else if (attainment !== null && attainment < Math.round(elapsed/days*100)) alerts.push("Le rythme de CA est inférieur à la progression calendaire de l’objectif.");
   if (D.execRows !== null && !expenses.length) alerts.push("Aucune dépense de gestion saisie pour le mois.");
   if (productRows.some(([id])=>id==="hors_perimetre")) alerts.push("Certaines commandes ne sont pas encore rattachées à un logiciel du catalogue.");
-  const report = "RAPPORT DE DIRECTION SANIX — "+month+"\nCA signé HT : "+money(ca)+"\nObjectif : "+(goal>0?money(goal):"non défini")+"\nAtteinte : "+fmtPct(attainment)+"\nDépenses réelles saisies : "+(D.execRows===null?"indisponibles":money(expenseActual))+"\nDépenses retenues (réel sinon prévu) : "+(D.execRows===null?"indisponibles":money(expenseRetained))+"\nSolde après dépenses suivies (indicateur simplifié, pas un bénéfice) : "+(D.execRows===null?"non calculé":money(ca-expenseRetained));
+  const report = "RAPPORT DE DIRECTION SANIX — "+month+"
+CA signé HT : "+money(ca)+"
+Objectif : "+(goal>0?money(goal):"non défini")+"
+Atteinte : "+fmtPct(attainment)+"
+Dépenses réelles saisies : "+(D.execRows===null?"indisponibles":money(expenseActual))+"
+Dépenses retenues (réel sinon prévu) : "+(D.execRows===null?"indisponibles":money(expenseRetained))+"
+Solde après dépenses suivies (indicateur simplifié, pas un bénéfice) : "+(D.execRows===null?"non calculé":money(ca-expenseRetained));
   el.innerHTML = `<div class="panel-head"><h2>Executive Command Center · V15</h2><span class="panel-source">Pilotage global · lecture seule</span></div>
     <div class="executive-grid">
       <div><b>${D.orderRows===null?"n/d":money(ca)}</b><small>CA signé HT · mois en cours</small></div>
@@ -1391,7 +1398,8 @@ async function boot() {
   await init3d(); initControls();
   window.__brain3d = () => memoryBrain3d;
   window.__jarvisApi = { D, sb, STATES, health, agentState, nameOf, agentById, OPENS, TASK_L, targetOf, get view() { return view3d; }, setFocus: (on) => { document.body.classList.toggle("focus", on); setTimeout(() => view3d?.resize(), 60); }, isFocus: () => document.body.classList.contains("focus"), fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()), refresh: () => cycle() };
-  initJarvis(window.__jarvisApi, $("#stage3d").parentElement);\n  initSkillsPanel(sb);
+  initJarvis(window.__jarvisApi, $("#stage3d").parentElement);
+  initSkillsPanel(sb);
   await cycle(); setInterval(() => cycle(), /[?&]fast/.test(location.search) ? 800 : 6000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) cycle(); });
 }
