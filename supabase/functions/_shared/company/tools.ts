@@ -111,7 +111,7 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
       contenu: str("Méthode complète : objectif, étapes, interdits (50-16000 caractères)"),
       categorie: str("Famille", { enum: ["intelligence","developpement","prospection","commercial","marketing","finance","juridique","gestion","data","communication","strategie","apprentissage","transversal"] }),
       motif: str("Lacune constatée et justification (10-1000 caractères)"),
-      cas_usage: arr("Cas d'usage"), tests: arr("Tests d'acceptation proposés"),
+      cas_usage: arr("Cas d'usage"), tests: arr("Tests d'acceptation proposés"), conditions: arr("Conditions d'utilisation : quand l'utiliser, quand s'abstenir, validations requises"),
     }, ["code", "nom", "description", "contenu", "categorie", "motif"]),
     consulter_competences: T("consulter_competences", "Compétences de l'équipe : avec besoin (texte) → compétences pertinentes et agents qui les maîtrisent (pour constituer une équipe) ; avec agent_code → portefeuille et maîtrise mesurée ; sans argument → lacunes détectées. Lecture seule.", {
       besoin: str("Besoin ou mission à staffer (texte libre)"), agent_code: str("Code d'un agent dont on veut le portefeuille de compétences"),
@@ -568,7 +568,7 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     const { data, error } = await db().rpc("ai_skill_propose", {
       p_code: txt(i.code, 50, "code", 3), p_nom: txt(i.nom, 120, "nom", 3), p_description: txt(i.description, 500, "description", 10),
       p_contenu: txt(i.contenu, 16000, "contenu", 50), p_categorie: txt(i.categorie, 40, "categorie", 3), p_motif: txt(i.motif, 1000, "motif", 10),
-      p_cas_usage: list(i.cas_usage, 10, 300), p_tests: list(i.tests, 10, 300), p_agent_id: ctx.agent.id,
+      p_cas_usage: list(i.cas_usage, 10, 300), p_tests: list(i.tests, 10, 300), p_conditions: list(i.conditions, 10, 300), p_agent_id: ctx.agent.id,
     });
     if (error) throw new Error(error.message);
     return { ok: true, proposition_id: data, consigne: "Proposition soumise à la direction ; elle n'est active qu'après décision humaine." };

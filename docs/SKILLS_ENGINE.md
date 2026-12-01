@@ -48,3 +48,8 @@ La migration conserve les compétences déjà présentes, les classe et ajoute d
 - **Mesure continue** : `ai_skill_stats` (réussite, score, latence, coût) et niveau de maîtrise reproductible : expert (≥ 5 évaluations, moyenne ≥ 80), confirmé (≥ 3, ≥ 65), en apprentissage, non évalué. Les évaluations `non_applicable` sont ignorées.
 - **Cerveau** : hémisphère gauche = exécution et opérations (développement, finance, juridique, gestion, data) ; droit = stratégie et intelligence (intelligence, prospection, commercial, marketing, communication, stratégie). Un agent prend le côté de sa famille dominante ; ses souvenirs le suivent ; la fiche d'un agent liste ses compétences, sa maîtrise et celles à acquérir.
 - Aucune compétence n'est créée, modifiée ni publiée automatiquement : seules les propositions validées par la direction (`skill_review`) entrent au catalogue.
+
+## V7 — Revue des propositions et conditions d'utilisation
+- Chaque compétence porte ses **conditions d'utilisation** (`conditions_usage` : quand l'utiliser, quand s'abstenir, validations requises). Elles sont versionnées avec la méthode, proposées par l'agent (`proposer_competence`), copiées à la publication et affichées dans la fiche.
+- **Écran de revue** (Salle de contrôle → Compétences → Propositions) : la direction lit méthode, cas d'usage, tests et conditions, puis approuve ou refuse (`skill_review`). L'examinateur est l'utilisateur authentifié, jamais le proposant ; l'approbation demande une confirmation explicite ; les 10 dernières décisions restent visibles.
+- Une seule proposition en attente par code.

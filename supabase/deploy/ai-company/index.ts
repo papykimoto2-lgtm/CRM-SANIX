@@ -3490,7 +3490,8 @@ function companySchemas(departmentIds) {
       categorie: str("Famille", { enum: ["intelligence", "developpement", "prospection", "commercial", "marketing", "finance", "juridique", "gestion", "data", "communication", "strategie", "apprentissage", "transversal"] }),
       motif: str("Lacune constat\xE9e et justification (10-1000 caract\xE8res)"),
       cas_usage: arr("Cas d'usage"),
-      tests: arr("Tests d'acceptation propos\xE9s")
+      tests: arr("Tests d'acceptation propos\xE9s"),
+      conditions: arr("Conditions d'utilisation : quand l'utiliser, quand s'abstenir, validations requises")
     }, ["code", "nom", "description", "contenu", "categorie", "motif"]),
     consulter_competences: T("consulter_competences", "Comp\xE9tences de l'\xE9quipe : avec besoin (texte) \u2192 comp\xE9tences pertinentes et agents qui les ma\xEEtrisent (pour constituer une \xE9quipe) ; avec agent_code \u2192 portefeuille et ma\xEEtrise mesur\xE9e ; sans argument \u2192 lacunes d\xE9tect\xE9es. Lecture seule.", {
       besoin: str("Besoin ou mission \xE0 staffer (texte libre)"),
@@ -4039,6 +4040,7 @@ var IMPL = {
       p_motif: txt(i.motif, 1e3, "motif", 10),
       p_cas_usage: list(i.cas_usage, 10, 300),
       p_tests: list(i.tests, 10, 300),
+      p_conditions: list(i.conditions, 10, 300),
       p_agent_id: ctx.agent.id
     });
     if (error) throw new Error(error.message);

@@ -8,7 +8,44 @@ export function initSkillsPanel(sb) {
   if (!panel || !toggle || !list || !detail) return;
   let skills = [], links = [], agents = [], evaluations = [], evaluationAvailable = false, selected = "", loaded = false, category = "", query = "";
   const close = () => { panel.hidden = true; toggle.setAttribute("aria-expanded","false"); };
-  const open = async () => { panel.hidden = false; toggle.setAttribute("aria-expanded","true"); if (!loaded) await load(); $("#skills-search")?.focus(); };
+  const open = async () => { panel.hidden = false; toggle.setAttribute("aria-expanded","true"); if (!loaded) await load(); loadProposals(); $("#skills-search")?.focus(); };
+  // Revue des propositions : lecture par RPC direction ; décision par l'action serveur skill_review (examinateur = utilisateur authentifié).
+  let proposals = [], reviewOpen = false;
+  const reviewEl = $("#skills-review"), bodyEl = $("#skills-body"), reviewBtn = $("#skills-review-toggle");
+  async function loadProposals() {
+    const r = await sb.rpc("ai_skill_proposals_list");
+    proposals = r.error ? [] : (r.data || []);
+    const n = proposals.filter(p => p.statut === "soumise" || p.statut === "en_test").length;
+    const c = $("#skills-review-count"); if (c) c.textContent = String(n);
+    if (reviewOpen) renderReview(r.error ? "Lecture des propositions refusée (droits direction requis)." : "");
+  }
+  const lst = (v) => Array.isArray(v) && v.length ? "<ul>" + v.map(x => "<li>" + esc(typeof x === "string" ? x : JSON.stringify(x)) + "</li>").join("") + "</ul>" : '<p class="sk-muted">Non renseigné.</p>';
+  function renderReview(error) {
+    if (!reviewEl) return;
+    const STATUT = { soumise: "En attente", en_test: "En test", approuvee: "Approuvée", refusee: "Refusée" };
+    reviewEl.innerHTML = (error ? '<p class="sk-empty">' + esc(error) + "</p>" : "") + (proposals.length ? proposals.map(p => {
+      const pending = p.statut === "soumise" || p.statut === "en_test";
+      return '<article class="sk-card ' + (pending ? "" : "done") + '" data-proposal="' + esc(p.id) + '"><span class="sk-kicker">' + esc(LABELS[p.categorie] || "Transversal") + " · " + esc(STATUT[p.statut] || p.statut) + " · proposée par " + esc(p.agent_nom || "—") + "</span><h3>" + esc(p.nom) + " <small>" + esc(p.code) + "</small></h3>" +
+        "<p>" + esc(p.description) + "</p><p><b>Motif :</b> " + esc(p.motif) + "</p>" +
+        "<details><summary>MÉTHODE</summary><p>" + esc(p.contenu).replace(/\n/g, "<br>") + "</p></details>" +
+        "<details><summary>CAS D’USAGE · TESTS · CONDITIONS</summary><b>Cas d’usage</b>" + lst(p.cas_usage) + "<b>Tests proposés</b>" + lst(p.tests_proposes) + "<b>Conditions d’utilisation</b>" + lst(p.conditions_usage) + "</details>" +
+        (pending ? '<textarea placeholder="Commentaire de décision (facultatif)" aria-label="Commentaire de décision"></textarea><div class="sk-actions"><button type="button" class="btn" data-decision="approuver">Approuver et publier</button><button type="button" class="btn" data-decision="refuser">Refuser</button></div><div class="sk-status" aria-live="polite"></div>'
+          : "<p class=\"sk-muted\">" + esc(p.examine_par ? "Décision de " + p.examine_par : "") + (p.commentaire_validation ? " · " + esc(p.commentaire_validation) : "") + "</p>") + "</article>";
+    }).join("") : '<p class="sk-empty">Aucune proposition de compétence.</p>');
+    reviewEl.querySelectorAll("[data-decision]").forEach(b => b.addEventListener("click", async () => {
+      const card = b.closest("[data-proposal]"), status = card.querySelector(".sk-status"), decision = b.dataset.decision;
+      if (decision === "approuver" && !confirm("Publier cette compétence dans le catalogue ? Elle sera immédiatement utilisable par les agents auxquels elle est affectée.")) return;
+      card.querySelectorAll("button").forEach(x => x.disabled = true); status.textContent = "Décision en cours…";
+      const { data, error } = await sb.functions.invoke("ai-company", { body: { action: "skill_review", proposal_id: card.dataset.proposal, decision, commentaire: card.querySelector("textarea").value.trim().slice(0, 1000) } });
+      if (error || data?.error) { status.textContent = String(data?.error || error?.message || "Décision refusée").slice(0, 220); card.querySelectorAll("button").forEach(x => x.disabled = false); return; }
+      loaded = false; await load(); await loadProposals();
+    }));
+  }
+  reviewBtn?.addEventListener("click", async () => {
+    reviewOpen = !reviewOpen; reviewBtn.setAttribute("aria-expanded", String(reviewOpen));
+    if (reviewEl) reviewEl.hidden = !reviewOpen; if (bodyEl) bodyEl.hidden = reviewOpen;
+    if (reviewOpen) { await loadProposals(); renderReview(); }
+  });
   async function load() {
     list.innerHTML = '<p class="sk-empty">Lecture du catalogue…</p>';
     const [s,a,k,e] = await Promise.all([
@@ -59,7 +96,7 @@ export function initSkillsPanel(sb) {
     detail.innerHTML = '<div class="sk-detail-head"><div><span class="sk-kicker">'+esc(LABELS[s.categorie] || "Transversal")+' · '+esc(s.niveau || "intermediaire")+'</span><h3>'+esc(s.nom)+'</h3><p>'+esc(s.description)+'</p></div><span class="sk-version">v'+esc(s.version || 1)+'</span></div>'+
       '<div class="sk-evaluation"><b>ÉVALUATION RÉELLE · 90 DERNIERS JOURS</b><span>'+(scored.length ? mean+'/100 · '+scored.length+' évaluation(s) · '+success+' réussite(s)'+perf : (evaluationAvailable ? 'Aucune évaluation enregistrée' : 'Mesures protégées · accès direction requis'))+'</span></div>'+
       '<div class="sk-method"><b>MÉTHODE OPÉRATIONNELLE</b><p>'+esc(s.contenu || "Aucune méthode renseignée.").replace(/\n/g,"<br>")+'</p></div>'+
-      '<div class="sk-detail-grid"><section><b>ENTRÉES</b>'+jsonList(s.entrees)+'</section><section><b>RÉSULTATS</b>'+jsonList(s.sorties)+'</section><section><b>CRITÈRES QUALITÉ</b>'+jsonList(s.criteres_qualite)+'</section><section><b>TESTS</b>'+jsonList(s.tests_acceptation)+'</section></div>'+
+      '<div class="sk-detail-grid"><section><b>ENTRÉES</b>'+jsonList(s.entrees)+'</section><section><b>RÉSULTATS</b>'+jsonList(s.sorties)+'</section><section><b>CRITÈRES QUALITÉ</b>'+jsonList(s.criteres_qualite)+'</section><section><b>TESTS</b>'+jsonList(s.tests_acceptation)+'</section><section><b>CONDITIONS D’UTILISATION</b>'+jsonList(s.conditions_usage)+'</section></div>'+
       '<section class="sk-agents"><b>AGENTS DOTÉS DE CETTE COMPÉTENCE · '+assigned.length+'</b><div>'+(assigned.length?assigned.map(a=>'<span>'+esc(a.nom)+' <small>'+esc(a.code)+'</small></span>').join(""):'<p class="sk-muted">Aucun agent affecté.</p>')+'</div></section>';
   }
   toggle.addEventListener("click",()=>panel.hidden?open():close());

@@ -60,6 +60,22 @@ begin
     raise exception 'V6 : niveaux de maîtrise inattendus';
   end if;
 
+  -- V7 : proposition avec conditions, lecture par la direction, revue qui copie tests et conditions.
+  declare v_prop uuid; v_op uuid := gen_random_uuid(); v_op2 uuid := gen_random_uuid(); v_res text;
+  begin
+    insert into auth.users(id) values (v_op), (v_op2);
+    insert into public.ai_operators(user_id, nom, role) values (v_op, 'Direction test V7', 'direction'), (v_op2, 'Direction bis V7', 'direction');
+    v_prop := public.ai_skill_propose('test_v7_relance_douce', 'Relance douce test', 'Relancer un prospect avec tact et sans pression.',
+      'Méthode de test : relire l''historique, proposer une relance courte, respecter le refus et ne jamais relancer plus de trois fois sans réponse.', 'communication',
+      'Lacune constatée sur les relances sans réponse.', '["cas 1"]'::jsonb, '["test acceptation 1"]'::jsonb, v_a, '["Jamais après un STOP", "Validation du président avant envoi"]'::jsonb);
+    if not exists (select 1 from public.ai_skill_proposals_list() where id = v_prop and agent_nom = 'Agent A V6') then raise exception 'V7 : la proposition doit être listée avec son agent'; end if;
+    v_res := public.ai_skill_review_proposal(v_prop, 'approuver', v_op, 'Validée en test.');
+    if v_res <> 'test_v7_relance_douce' then raise exception 'V7 : approbation attendue, reçu %', v_res; end if;
+    if not exists (select 1 from public.ai_skills where code = 'test_v7_relance_douce' and jsonb_array_length(conditions_usage) = 2 and jsonb_array_length(tests_acceptation) = 1) then
+      raise exception 'V7 : conditions d''utilisation et tests doivent être copiés dans la compétence publiée';
+    end if;
+  end;
+
   -- Sans rôle direction ni service : refus.
   reset role;
   perform set_config('request.jwt.claim.role', 'authenticated', true);
