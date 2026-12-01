@@ -37,7 +37,7 @@ begin
     raise exception 'V4 : une compétence liée devait être évaluée, reçu %', v_eval;
   end if;
 
-  select count(*), max(score), max(resultat), max(preuves)
+  select count(*), max(score), max(resultat), (array_agg(preuves))[1]
     into v_count, v_score, v_resultat, v_proof
   from public.ai_skill_evaluations where task_id = v_task and skill_code = v_skill;
   if v_count <> 1 or v_score <> 70 or v_resultat <> 'partiel' then
