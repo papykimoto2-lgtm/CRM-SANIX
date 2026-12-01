@@ -1255,14 +1255,17 @@ function syncMemoryBrain3D() {
   if (requested && !memoryBrain3d) {
     try {
       const host = document.querySelector(".stage");
-      if (host) { memoryBrain3d = createMemoryBrain3D(host); memoryBrain3d.setCameraSource(() => relationsView?.getCamera?.()); }
+      if (host) {
+        memoryBrain3d = createMemoryBrain3D(host); memoryBrain3d.setCameraSource(() => relationsView?.getCamera?.());
+        memoryBrain3d.setLifecycle({ onLost: () => relationsView?.setBrain3D(false), onRestored: () => syncMemoryBrain3D() });   // contexte WebGL perdu : repli sur le cerveau 2D
+      }
     } catch (error) {
       console.warn("Cerveau WebGL indisponible, repli sur le cerveau 2D :", error);
     }
   }
   const active = requested && !!memoryBrain3d;
   relationsView?.setBrain3D(active);
-  memoryBrain3d?.update({ memories: D.memories || [], agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
+  memoryBrain3d?.update({ memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
   memoryBrain3d?.setActive(active);
 }
 const relationFilters = { agent: "", product: "", prospect: "" };
@@ -1320,7 +1323,7 @@ const api3d = {
     if (r.type === "memory") { api3d.onMemory(r.memory); return true; }
     const el = $("#relations-memory-detail"); if (!el) return false;
     const ok = r.memories.filter((m) => m.statut === "valide").length, shared = r.memories.filter((m) => !m.agent_id).length;
-    el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE" : "DROIT"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`
+    el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE · souvenirs propres aux agents" : "DROIT · mémoire partagée et connaissances validées"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`
       + (r.agents.length ? `<p>${r.agents.slice(0, 12).map((a) => esc(a.nom || a.code || "Agent")).join(" · ")}</p>` : "")
       + r.memories.slice(0, 5).map((m) => `<small>• ${esc(clip(m.contenu, 110))}</small>`).join("")
       + `<small>Touchez un agent ou un neurone doré pour son détail.</small>`;

@@ -21,7 +21,7 @@ Fenêtre d'affichage en direct de l'activité des agents, pour un second écran,
 - Boutons : zoom +/−, vue d'ensemble, rotation automatique, plein cadre (masque les panneaux).
 - Repli automatique en vue 2D si WebGL est indisponible ; `?2d` force la vue 2D.
 
-**Cerveau 3D (vue Mémoire active)** : cliquer un agent du cortex ou un neurone doré ouvre son détail ; cliquer l'hémisphère gauche ou droit ouvre un résumé (agents, souvenirs validés / à vérifier / partagés). Glisser fait tourner le cerveau.
+**Cerveau 3D (vue Mémoire active)** : les souvenirs sont des points posés sur le cortex (jamais dans les hippocampes) et suivent les filtres agent, logiciel et prospect. Hémisphère gauche : souvenirs propres aux agents (ambre) ; hémisphère droit : mémoire partagée (violet) et connaissances validées (vert). Cliquer un agent ou un point ouvre son détail (le plus proche de la caméra d'abord) ; cliquer l'hémisphère ouvre un résumé. Glisser fait tourner le cerveau. Les étiquettes d'agents s'estompent à l'arrière ; `prefers-reduced-motion` arrête la rotation ; si le contexte WebGL est perdu, la salle replie sur le cerveau 2D.
 
 **Jarvis** (Web Speech API du navigateur, sans clé ni service tiers ; Chrome/Edge/Safari) :
 - 🎤 (orbe) : parler une fois ; 🖐 mains libres : dire « Jarvis » pour l'appeler ; 🔊 voix on/off ; saisie au clavier toujours possible.

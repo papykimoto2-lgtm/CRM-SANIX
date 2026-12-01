@@ -121,7 +121,7 @@ export function createProspectRelations(canvas, api) {
     }
     const memoryEdges=[];
     for(const n of memoryNodes){const color=n.data.statut==="valide"?"#34D399":n.data.agent_id?"#FBBF24":"#A78BFA";if(n.owner)memoryEdges.push({from:n.owner,to:n,color,kind:"memory",memory:n.data});const p=n.task?.prospect_id?nodeByProspect.get(String(n.task.prospect_id)):null;if(p)memoryEdges.push({from:n,to:p,color:prospectColor(p.data),kind:"memory_link",memory:n.data,task:n.task});}
-    state.nodes=state.mode==="memory"?[...agentNodes,...memoryNodes,...prospectNodes]:[...agentNodes,...prospectNodes];state.edges=state.mode==="memory"?memoryEdges:edges;api.onFilterCount?.(state.mode==="memory"?memoryRows.length:filteredProspects.length,state.mode==="memory"?state.memories.length:state.totalProspects);
+    state.memoryRows=state.mode==="memory"?memoryRows:[];state.memoryNodesAll=state.mode==="memory"?memoryNodes:[];const hideMemory=state.brain3d&&state.mode==="memory";state.nodes=state.mode==="memory"?[...agentNodes,...(hideMemory?[]:memoryNodes),...prospectNodes]:[...agentNodes,...prospectNodes];state.edges=state.mode==="memory"?(hideMemory?[]:memoryEdges):edges;api.onFilterCount?.(state.mode==="memory"?memoryRows.length:filteredProspects.length,state.mode==="memory"?state.memories.length:state.totalProspects);
   }
   function update(data){
     state.agents=Array.isArray(data.agents)?data.agents:[];
@@ -237,6 +237,8 @@ export function createProspectRelations(canvas, api) {
   }
   function draw(t){
     if(state.stopped)return;
+    if(state.brain3d&&state.mode==="memory"&&state.lastDraw&&t-state.lastDraw<32){state.raf=requestAnimationFrame(draw);return;}   // 30 images/s : le cerveau 3D porte la charge
+    state.lastDraw=t;
     const w=state.width,h=state.height;ctx.clearRect(0,0,w,h);
     const bg=ctx.createRadialGradient(w*.52,h*.5,10,w*.52,h*.5,Math.max(w,h)*.72);bg.addColorStop(0,"rgba(20,54,91,.34)");bg.addColorStop(1,"rgba(4,10,22,.98)");ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
     for(let i=0;i<55;i++){ctx.fillStyle="rgba(148,180,230,.18)";ctx.fillRect((i*137.5)%w,(i*83.7)%h,1,1);}
@@ -271,7 +273,7 @@ export function createProspectRelations(canvas, api) {
       }
     }
     ctx.restore();ctx.globalAlpha=1;
-    const prospectNodes=state.nodes.filter(n=>n.kind==="prospect"),memoryNodes=state.nodes.filter(n=>n.kind==="memory"),total=prospectNodes.length,linked=new Set(state.edges.map(e=>e.to.id)).size,activityEdges=state.edges.filter(e=>e.kind==="activity").length,missionEdges=state.edges.filter(e=>e.kind==="mission").length,assigned=prospectNodes.filter(n=>n.owner).length;
+    const prospectNodes=state.nodes.filter(n=>n.kind==="prospect"),memoryNodes=state.mode==="memory"?(state.memoryNodesAll||[]):[],total=prospectNodes.length,linked=new Set(state.edges.map(e=>e.to.id)).size,activityEdges=state.edges.filter(e=>e.kind==="activity").length,missionEdges=state.edges.filter(e=>e.kind==="mission").length,assigned=prospectNodes.filter(n=>n.owner).length;
     const noAgent=state.activities.filter(a=>a.prospect_id&&!a.agent_id).length;
     const legendItems=[{type:"agent",label:"Agents",color:"#22D3EE"}];
     if(state.mode==="memory"){legendItems.push({type:"memory",label:"Mémoire à vérifier",color:"#FBBF24",count:memoryNodes.filter(n=>n.data.statut!=="valide").length},{type:"memory-valid",label:"Mémoire validée",color:"#34D399",count:memoryNodes.filter(n=>n.data.statut==="valide").length},{type:"memory-shared",label:"Mémoire partagée",color:"#A78BFA",count:memoryNodes.filter(n=>!n.data.agent_id).length});}
@@ -310,5 +312,5 @@ export function createProspectRelations(canvas, api) {
   const onDoubleClick=ev=>{ev.preventDefault();resetCamera();};
   canvas.addEventListener("pointerdown",onPointerDown);canvas.addEventListener("pointermove",onPointerMove);canvas.addEventListener("pointerup",onPointerUp);canvas.addEventListener("pointercancel",onPointerUp);canvas.addEventListener("wheel",onWheel,{passive:false});canvas.addEventListener("dblclick",onDoubleClick);
   resize();const observer=new ResizeObserver(resize);observer.observe(canvas);state.raf=requestAnimationFrame(draw);
-  return {update,resize,setBrain3D(value){state.brain3d=!!value;},getCamera(){return state.camera;},zoom(factor){zoomAt(factor);},reset:resetCamera,clearSelection(){state.selected=null;state.selectedRelation=null;api.onClearSelection?.();},destroy(){state.stopped=true;cancelAnimationFrame(state.raf);observer.disconnect();canvas.removeEventListener("pointerdown",onPointerDown);canvas.removeEventListener("pointermove",onPointerMove);canvas.removeEventListener("pointerup",onPointerUp);canvas.removeEventListener("pointercancel",onPointerUp);canvas.removeEventListener("wheel",onWheel);canvas.removeEventListener("dblclick",onDoubleClick);}};
+  return {update,resize,setBrain3D(value){const v=!!value;if(v===state.brain3d)return;state.brain3d=v;layout();},getMemoryRows(){return state.memoryRows||[];},getCamera(){return state.camera;},zoom(factor){zoomAt(factor);},reset:resetCamera,clearSelection(){state.selected=null;state.selectedRelation=null;api.onClearSelection?.();},destroy(){state.stopped=true;cancelAnimationFrame(state.raf);observer.disconnect();canvas.removeEventListener("pointerdown",onPointerDown);canvas.removeEventListener("pointermove",onPointerMove);canvas.removeEventListener("pointerup",onPointerUp);canvas.removeEventListener("pointercancel",onPointerUp);canvas.removeEventListener("wheel",onWheel);canvas.removeEventListener("dblclick",onDoubleClick);}};
 }
