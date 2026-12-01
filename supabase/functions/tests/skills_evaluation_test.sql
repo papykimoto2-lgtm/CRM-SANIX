@@ -38,7 +38,7 @@ begin
   insert into public.ai_task_skill_links(task_id, agent_id, skill_code, skill_version, linked_by)
   values (v_task, v_agent, v_skill, 1, 'test');
 
-  v_eval := public.ai_skill_record_task_evaluation(v_task, 70, 'Revue humaine : résultat partiel, méthode correcte.', v_manager);
+  v_eval := public.ai_skill_record_task_evaluation(v_task, 70::smallint, 'Revue humaine : résultat partiel, méthode correcte.', v_manager);
   if (v_eval->>'evaluations_creees')::integer <> 1 then
     raise exception 'V4 : une compétence liée devait être évaluée, reçu %', v_eval;
   end if;
@@ -53,7 +53,7 @@ begin
     raise exception 'V4 : les preuves de la mission ne sont pas conservées : %', v_proof;
   end if;
 
-  v_eval := public.ai_skill_record_task_evaluation(v_task, 92, 'Revue humaine mise à jour : résultat excellent.', v_manager);
+  v_eval := public.ai_skill_record_task_evaluation(v_task, 92::smallint, 'Revue humaine mise à jour : résultat excellent.', v_manager);
   select count(*), max(score), max(resultat)
     into v_count, v_score, v_resultat
   from public.ai_skill_evaluations where task_id = v_task and skill_code = v_skill;
