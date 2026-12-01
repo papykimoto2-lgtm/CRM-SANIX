@@ -1,0 +1,61 @@
+name: Rebuild SANIX Edge bundles (PR 301)
+
+on:
+  push:
+    branches:
+      - feat/skills-task-linking-v1
+    paths:
+      - "supabase/functions/**"
+      - "supabase/build_functions.sh"
+      - ".github/workflows/rebuild-skills-edge-bundles.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skills-edge-bundles-v3
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: feat/skills-task-linking-v1
+          persist-credentials: true
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rebuild all Edge bundles from source
+        run: sh supabase/build_functions.sh
+
+      - name: Verify V3 source changes are present in compiled bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq "COMPÉTENCES VALIDÉES AFFECTÉES" supabase/deploy/ai-company/index.ts
+          grep -Fq "attachTaskSkills" supabase/deploy/ai-company/index.ts
+          grep -Fq "attachTaskSkills" supabase/deploy/whatsapp-webhook/index.ts
+          test -s supabase/deploy/ai-company/index.ts
+          test -s supabase/deploy/whatsapp-webhook/index.ts
+          echo "V3 bundle checks passed."
+
+      - name: Commit rebuilt bundles to this feature branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add supabase/deploy/*/index.ts
+          if git diff --cached --quiet; then
+            echo "Bundles already up to date."
+            exit 0
+          fi
+          git commit -m "build: compile all Edge bundles from V3 sources"
+          git push origin HEAD:feat/skills-task-linking-v1
