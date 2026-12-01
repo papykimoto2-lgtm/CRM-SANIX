@@ -1288,8 +1288,10 @@ function activityFor(tool, input) {
     case "create_prospect":
     case "lister_prospects":
     case "enregistrer_financeur":
+    case "enrichir_prospect":
       return "recherche_prospects";
     case "get_prospect":
+    case "lire_echanges_prospect":
     case "verifier_adresse":
     case "lister_financeurs":
     case "get_product":
@@ -1305,6 +1307,7 @@ function activityFor(tool, input) {
     case "consulter_indicateurs":
     case "consulter_performance":
     case "consulter_competences":
+    case "consulter_connecteurs":
       return "analyse_donnees";
     case "send_message":
       return input?.canal === "email" ? "redaction_email" : "conversation_whatsapp";
