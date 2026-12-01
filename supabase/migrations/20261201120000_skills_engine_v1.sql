@@ -107,7 +107,7 @@ grant usage, select on all sequences in schema public to service_role;
 -- Historique immuable des versions publiées. Le numéro est préparé avant écriture,
 -- puis la photographie est insérée après écriture pour respecter la FK vers ai_skills.
 create or replace function public.ai_skill_version_prepare() returns trigger
-language plpgsql set search_path = public as $
+language plpgsql set search_path = public as $fn$
 begin
   if tg_op = 'INSERT' then
     new.version := greatest(new.version, 1);
@@ -116,10 +116,10 @@ begin
     new.updated_at := now();
   end if;
   return new;
-end $;
+end $fn$;
 
 create or replace function public.ai_skill_version_snapshot() returns trigger
-language plpgsql set search_path = public as $
+language plpgsql set search_path = public as $fn$
 declare v_motif text;
 begin
   if tg_op = 'INSERT' then
@@ -136,7 +136,7 @@ begin
     v_motif)
   on conflict (skill_code,version) do nothing;
   return new;
-end $;
+end $fn$;
 
 drop trigger if exists ai_skill_version_prepare on public.ai_skills;
 create trigger ai_skill_version_prepare before insert or update on public.ai_skills
@@ -239,7 +239,7 @@ create or replace function public.ai_skill_propose(
   p_cas_usage jsonb default '[]'::jsonb, p_tests jsonb default '[]'::jsonb,
   p_agent_id uuid default null
 ) returns uuid
-language plpgsql set search_path = public as $$
+language plpgsql set search_path = public as $fn$$
 declare v_id uuid;
 begin
   if p_code !~ '^[a-z0-9_]{3,50}$' then raise exception 'Code de compétence invalide'; end if;
@@ -251,12 +251,12 @@ begin
   values (p_code,p_nom,p_description,p_contenu,p_categorie,p_motif,coalesce(p_cas_usage,'[]'::jsonb),coalesce(p_tests,'[]'::jsonb),p_agent_id,auth.uid())
   returning id into v_id;
   return v_id;
-end $$;
+end $fn$$;
 
 -- Publication uniquement après décision explicite de la direction.
 create or replace function public.ai_skill_publish_proposal(p_proposal_id uuid, p_commentaire text default null, p_examinateur text default 'direction')
 returns text
-language plpgsql set search_path = public as $$
+language plpgsql set search_path = public as $fn$$
 declare p public.ai_skill_proposals;
 begin
   select * into p from public.ai_skill_proposals where id=p_proposal_id for update;
@@ -269,7 +269,7 @@ begin
     examine_par=p_examinateur,examine_at=now(),skill_code_publie=p.code,updated_at=now()
   where id=p.id;
   return p.code;
-end $$;
+end $fn$$;
 
 revoke all on function public.ai_skill_propose(text,text,text,text,text,text,jsonb,jsonb,uuid) from public, anon, authenticated;
 revoke all on function public.ai_skill_publish_proposal(uuid,text,text) from public, anon, authenticated;
