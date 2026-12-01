@@ -87,3 +87,11 @@ Jarvis peut transmettre des alertes et demandes de diagnostic internes au DG. Le
 - Provenance : une consigne relayée par Jarvis est préfixée « [Transmis par Jarvis sur confirmation du Président] » (ou « [Remontée automatique de Jarvis — sans validation du Président] ») ; une mission « [Proposée par Jarvis, confirmée par le Président] ».
 - **Journal serveur** : chaque action exécutée est consignée dans `ai_actions` (`jarvis_execution` : type, identifiants, noms de champs, mode, jamais les valeurs).
 - Les rapports d'agents arrivent à Jarvis dans une section « données » séparée des échanges avec le DG ; la requête au serveur est annulée au bout de 25 s.
+
+## Jarvis — mémoire et compétences (V4)
+- **Constitution et mémoire du président chargées côté serveur** (`ai_jarvis_contexte`, service_role) et injectées dans le prompt, avant les listes tronquables : constitution complète (6 000 caractères), 40 souvenirs actifs (épinglés d'abord). Le navigateur n'envoie plus ces données ; celles qu'il enverrait sont ignorées. Elles ne peuvent jamais étendre les pouvoirs de Jarvis ni supprimer une confirmation.
+- **Archivage, jamais de perte** : « oublie… » montre le souvenir trouvé, demande « oui », puis l'**archive** (restaurable dans l'onglet Mémoire). Au-delà de 100 souvenirs non épinglés, les plus anciens sont archivés ; Jarvis l'annonce et prévient dès 90/100. Épinglés plafonnés à 30.
+- **Revalidation** : au-delà de 90 jours, un souvenir est marqué « À REVALIDER » (Jarvis demande avant de s'y appuyer ; bouton ↻ dans l'onglet Mémoire).
+- **Filtre d'écriture** : secrets refusés, e-mails et téléphones masqués (le CRM reste la source).
+- **Mémoire partagée par la direction** (choix assumé : mémoire « du président », lisible par `direction`/`admin`) : chaque écriture, oubli, restauration et revalidation journalise l'auteur (`par`).
+- **Compétences de Jarvis** : agent technique `jarvis` (suspendu : aucune mission, aucun coût) portant 5 compétences versionnées avec conditions d'utilisation : conseil de situation, pilotage de l'interface, écriture CRM confirmée, suivi financier en lecture, consignes au DG. Le journal `jarvis_execution` alimente `ai_skill_evaluations` (réussite technique, pas pertinence) ; conseil et pilotage restent « non évalués ».

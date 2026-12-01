@@ -97,6 +97,9 @@ jobs:
       - name: Test d'intégration — journal des actions de Jarvis
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/jarvis_journal_test.sql
 
+      - name: Test d'intégration — mémoire et compétences de Jarvis
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/jarvis_memoire_test.sql
+
       - name: Vérifier la migration de garde-fou
         run: |
           psql -v ON_ERROR_STOP=1 -d vc_tpl -c "select pg_get_functiondef('public.ai_task_proof()'::regprocedure);"

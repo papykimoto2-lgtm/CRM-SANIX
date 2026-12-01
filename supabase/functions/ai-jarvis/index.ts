@@ -152,6 +152,7 @@ Deno.serve(async (req) => {
     const history = cleanHistory(body.history);
     const context = body.context && typeof body.context === "object" ? { ...(body.context as Record<string, unknown>) } : {};
     delete context.finance; // les chiffres financiers fournis par le navigateur ne sont jamais fiables
+    delete context.memoire_president; delete context.constitution; // chargées côté serveur : jamais celles du navigateur
     // Le contexte neuronal est chargé côté serveur : le navigateur ne peut ni falsifier ni injecter ces données.
     const [brainMemory, brainGoals] = await Promise.all([
       db().rpc("ai_memoire_collective_interne", { p_q: message, p_n: 6 }),
@@ -163,6 +164,9 @@ Deno.serve(async (req) => {
       objectifs: brainGoals.error ? [] : (brainGoals.data ?? []).filter((g: { statut: string }) => g.statut === "actif").slice(0, 12),
       objectifs_disponibles: !brainGoals.error,
     };
+    const jctx = await db().rpc("ai_jarvis_contexte");
+    context.president = jctx.error ? { disponible: false } : { disponible: true, ...(jctx.data as Record<string, unknown>) };
+    if (jctx.error) console.warn("Jarvis : mémoire du président indisponible", jctx.error.message);
     const skillGaps = await db().rpc("ai_skill_gaps", { p_jours: 30 });
     context.competences = { lacunes_disponibles: !skillGaps.error, lacunes: skillGaps.error ? [] : (skillGaps.data ?? []).slice(0, 8) };
     if (brainMemory.error) console.warn("Jarvis : mémoire neuronale indisponible", brainMemory.error.message);
