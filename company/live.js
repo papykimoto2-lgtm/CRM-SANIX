@@ -1265,12 +1265,27 @@ $("#wf-journal-kind")?.addEventListener("change", ev => { D.journalKind = ev.tar
 
 // ───────── Vue 3D (repli 2D si WebGL indisponible ou ?2d) ─────────
 let view3d = null, relationsView = null, relationsMode = false;
-let memoryBrain3d = null;
+let memoryBrain3d = null, lastHippo = null;
 // Faisceaux de communication : échanges réels entre agents (courrier interne), regroupés par paire.
 function brainLinks() {
   const n = new Map();
   for (const c of D.communications || []) { if (!c.de_agent_id || !c.vers_agent_id || c.de_agent_id === c.vers_agent_id) continue; const k = c.de_agent_id + ">" + c.vers_agent_id; n.set(k, (n.get(k) || 0) + 1); }
   return [...n].map(([k, count]) => { const [de, vers] = k.split(">"); return { de, vers, n: count }; });
+}
+// Activité réelle de l'hippocampe : souvenirs enregistrés (clôtures de mission, mémorisations d'agents, leçons du pipeline).
+function hippocampusStats() {
+  const rows = D.memories || [], now = Date.now();
+  const ts = rows.map((m) => Date.parse(m.created_at)).filter(Number.isFinite);
+  const n15 = ts.filter((t) => now - t < 15 * 60e3).length, n1h = ts.filter((t) => now - t < 3600e3).length, n24h = ts.filter((t) => now - t < 86400e3).length;
+  const lastAt = ts.length ? Math.max(...ts) : null;
+  const st = n15 ? ["consolidation", "En consolidation", 1, "#FFD18A"] : n1h ? ["actif", "Actif", .6, "#FBBF24"] : n24h ? ["veille", "En veille", .32, "#B7791F"] : ["repos", "Au repos", .12, "#7893AD"];
+  const maxId = rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+  const fresh = D.hippoLastId == null ? 0 : rows.filter((r) => Number(r.id) > D.hippoLastId).length;
+  D.hippoLastId = maxId;
+  return { n15, n1h, n24h, lastAt, key: st[0], label: st[1], intensity: st[2], color: st[3], newCount: Math.min(fresh, 3) };
+}
+function hippocampusSummary(h) {
+  return `${h.label} · ${h.n15} souvenir(s) en 15 min · ${h.n1h} en 1 h · ${h.n24h} en 24 h` + (h.lastAt ? ` · dernier ${ago(new Date(h.lastAt).toISOString())}` : "");
 }
 let brainLegendReady = false;
 function renderBrainLegend(active) {
@@ -1281,7 +1296,7 @@ function renderBrainLegend(active) {
   const bundle = (k, c, t) => `<label><input type="checkbox" data-bundle="${k}" checked><i class="bl-line" style="--c:${c}"></i><span>${t}</span></label>`;
   el.innerHTML = '<h4>SOUVENIRS · POINTS SUR LE CORTEX</h4>' + dot("#34D399", "Validé") + dot("#FBBF24", "À vérifier · propre à un agent") + dot("#A78BFA", "Partagé") + '<small>Taille = importance</small>' +
     '<h4>AGENTS</h4>' + dot("#35E5C0", "Au travail") + dot("#62D9FF", "Disponible") + '<small>Anneau = score moyen des compétences</small>' + ring("#35D89A", "≥ 80") + ring("#50B9FF", "60 à 79") + ring("#FFBD62", "< 60 à renforcer") + ring("#7893AD", "Non évalué") +
-    '<h4>HÉMISPHÈRES</h4><div class="bl-row"><span><b>Gauche</b> : exécution et opérations<br><b>Droit</b> : stratégie et intelligence</span></div>' + dot("#FFC36D", "Hippocampes : mémoire collective") +
+    '<h4>HÉMISPHÈRES</h4><div class="bl-row"><span><b>Gauche</b> : exécution et opérations<br><b>Droit</b> : stratégie et intelligence</span></div>' + '<h4>HIPPOCAMPE · MÉMOIRE COLLECTIVE</h4><div id="bl-hippo"></div><small>Pulse = activité réelle ; un anneau part à chaque nouveau souvenir</small>' +
     '<h4>FAISCEAUX NEURONAUX</h4>' + bundle("hippocampe", "#FFC36D", "Agent → hippocampe") + bundle("souvenirs", "#A78BFA", "Agent → ses souvenirs") + bundle("communications", "#7EE7FF", "Échanges entre agents") + '<small>Blanc = 3 échanges ou plus</small>';
   el.addEventListener("change", (ev) => { const c = ev.target.closest("[data-bundle]"); if (c) memoryBrain3d?.setBundleVisible(c.dataset.bundle, c.checked); });
 }
@@ -1300,9 +1315,11 @@ function syncMemoryBrain3D() {
   }
   const active = requested && !!memoryBrain3d;
   relationsView?.setBrain3D(active);
-  memoryBrain3d?.update({ links: brainLinks(), memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillCatalog: D.skillCatalog || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
+  const hippo = hippocampusStats(); lastHippo = hippo;
+  memoryBrain3d?.update({ hippocampus: hippo, links: brainLinks(), memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillCatalog: D.skillCatalog || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
   memoryBrain3d?.setActive(active);
   renderBrainLegend(active);
+  const hl = $("#bl-hippo"); if (hl && lastHippo) hl.innerHTML = `<div class="bl-row"><i class="bl-dot" style="--c:${lastHippo.color}"></i><span><b>${esc(lastHippo.label)}</b></span></div><small>${esc(hippocampusSummary(lastHippo))}</small>`;
 }
 const relationFilters = { agent: "", product: "", prospect: "" };
 function renderRelationAgentOptions() {
@@ -1357,6 +1374,11 @@ const api3d = {
     const r = memoryBrain3d?.pick(x, y); if (!r) return false;
     if (r.type === "agent") { api3d.onAgent(r.agent); return true; }
     if (r.type === "memory") { api3d.onMemory(r.memory); return true; }
+    if (r.type === "hippocampus") {
+      const el = $("#relations-memory-detail"); if (!el) return false; const h = lastHippo || hippocampusStats();
+      el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HIPPOCAMPE ${r.side < 0 ? "GAUCHE" : "DROIT"} · MÉMOIRE COLLECTIVE</b><small>${esc(hippocampusSummary(h))}</small><p>Il consolide les souvenirs : expériences de mission clôturées, mémorisations des agents et leçons du pipeline commercial. Les souvenirs validés par la direction y gagnent en fiabilité.</p>` + (D.memories || []).slice(0, 5).map((m) => `<small>• ${esc(ago(m.created_at))} · ${esc(clip(m.contenu, 100))}</small>`).join("");
+      el.hidden = false; return true;
+    }
     const el = $("#relations-memory-detail"); if (!el) return false;
     const ok = r.memories.filter((m) => m.statut === "valide").length, shared = r.memories.filter((m) => !m.agent_id).length;
     el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE · exécution et opérations (développement, finance, gestion, data, juridique)" : "DROIT · stratégie et intelligence (prospection, commercial, marketing, communication, stratégie)"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`

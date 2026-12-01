@@ -25,6 +25,8 @@ Fenêtre d'affichage en direct de l'activité des agents, pour un second écran,
 
 **Légende et faisceaux du cerveau (vue Mémoire active)** : une légende à gauche explique les couleurs des souvenirs (validé vert, à vérifier ambre, partagé violet), des agents (turquoise = au travail ; anneau = score moyen : ≥ 80 vert, 60 à 79 bleu, < 60 orange, non évalué gris), des hémisphères et des hippocampes. Trois faisceaux neuronaux, activables par cases à cocher : agent → hippocampe (doré), agent → ses souvenirs (couleur du souvenir, 6 au plus par agent) et échanges réels entre agents (cyan ; blanc à partir de 3 échanges, d'après le courrier interne récent).
 
+**Hippocampe actif (vue Mémoire active)** : les deux hippocampes pulsent selon l'activité réelle de la mémoire (souvenirs enregistrés : clôtures de mission, mémorisations d'agents, leçons du pipeline). États : au repos (rien depuis 24 h), en veille (rien depuis 1 h), actif (au moins un souvenir sur 1 h), en consolidation (au moins un sur 15 min). Un anneau part de chaque hippocampe à chaque nouveau souvenir (arrêté par `prefers-reduced-motion`). L'état et les compteurs 15 min / 1 h / 24 h figurent dans la légende ; cliquer un hippocampe ouvre son détail et les 5 derniers souvenirs.
+
 **Jarvis** (Web Speech API du navigateur, sans clé ni service tiers ; Chrome/Edge/Safari) :
 - 🎤 (orbe) : parler une fois ; 🖐 mains libres : dire « Jarvis » pour l'appeler ; 🔊 voix on/off ; saisie au clavier toujours possible.
 - Réponses calculées localement sur les données réelles : situation, fiches du jour / total, qui travaille, blocages, santé, validations, budget, avancement d'un logiciel (« où en est AutoGarage ? »), ce que fait un agent.
