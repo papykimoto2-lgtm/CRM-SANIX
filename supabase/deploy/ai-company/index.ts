@@ -4283,14 +4283,20 @@ D\xE9cisions : ${clip(pv.decisions, 1500)}`);
       }
     }
   }
-  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent")) {
+  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent") || agent.outils.includes("transmettre")) {
     const { data: open } = await db().from("ai_agent_tasks").select("agent_id").in("statut", [...OPEN_STATES]).limit(2e3);
     const charge = /* @__PURE__ */ new Map();
     for (const t of open ?? []) charge.set(t.agent_id, (charge.get(t.agent_id) ?? 0) + 1);
-    const lignes = org.agents.slice(0, 90).map((a) => `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "\u2014"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | r\xF4le : ${a.role_code ?? "\u2014"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"}`);
-    L.push(`Organisation actuelle (${org.agents.length} agents) :
-${lignes.join("\n")}
-R\xE8gle d'affectation : confie une mission \xE0 l'agent qui porte le r\xF4le et les outils CRM n\xE9cessaires (qualifier un prospect = update_prospect ; \xE9crire = send_message ; rechercher = create_prospect). Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
+    const { data: skillsByAgent, error: skillListError } = await db().from("ai_agent_skills").select("agent_id, skill_code, ai_skills!inner(nom, actif, statut_validation)").eq("ai_skills.actif", true).eq("ai_skills.statut_validation", "validee");
+    const skillMap = /* @__PURE__ */ new Map();
+    for (const row of skillsByAgent ?? []) {
+      const a = row;
+      const list2 = skillMap.get(a.agent_id) ?? [];
+      list2.push(a.skill_code);
+      skillMap.set(a.agent_id, list2);
+    }
+    const lignes = org.agents.slice(0, 90).map((a) => `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "\u2014"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | r\xF4le : ${a.role_code ?? "\u2014"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"} | comp\xE9tences valid\xE9es : ${skillListError ? "lecture indisponible" : (skillMap.get(a.id) ?? []).join(", ") || "aucune"}`);
+    L.push(`Organisation actuelle (${org.agents.length} agents) :\\n${lignes.join("\\n")}\\nR\xE8gle d'affectation : confie une mission \xE0 l'agent qui porte le r\xF4le, les outils CRM et les comp\xE9tences valid\xE9es n\xE9cessaires. Utilise uniquement les codes affich\xE9s pour l'agent choisi ; si la lecture est indisponible, ne renseigne aucun code. Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
     const { data: st } = await db().rpc("ai_budget_status");
     if (st) {
       L.push(`Gouvernance : agents actifs ${st.agents_actifs}/${st.max_agents_actifs} \xB7 cr\xE9ations aujourd'hui ${st.creations_jour}/${st.max_creations_jour} \xB7 missions actives ${st.missions_actives}/${st.max_missions_actives} \xB7 budget IA du jour ${st.jour_usd}/${st.budget_jour_usd} $ \xB7 du mois ${st.mois_usd}/${st.budget_mois_usd} $ \xB7 plafond par agent ${gov.budget_agent_jour_usd} $/jour \xB7 cr\xE9ation autonome : ${gov.creation_autonome ? "oui" : "non (validation du pr\xE9sident)"} \xB7 communication externe : ${gov.communication_externe}.`);
