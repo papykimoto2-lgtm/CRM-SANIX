@@ -6,7 +6,7 @@ const LABELS = { intelligence:"Intelligence",developpement:"Développement",pros
 export function initSkillsPanel(sb) {
   const panel = $("#skills-panel"), toggle = $("#skills-toggle"), list = $("#skills-list"), detail = $("#skills-detail");
   if (!panel || !toggle || !list || !detail) return;
-  let skills = [], links = [], agents = [], evaluations = [], selected = "", loaded = false, category = "", query = "";
+  let skills = [], links = [], agents = [], evaluations = [], evaluationAvailable = false, selected = "", loaded = false, category = "", query = "";
   const close = () => { panel.hidden = true; toggle.setAttribute("aria-expanded","false"); };
   const open = async () => { panel.hidden = false; toggle.setAttribute("aria-expanded","true"); if (!loaded) await load(); $("#skills-search")?.focus(); };
   async function load() {
@@ -22,13 +22,13 @@ export function initSkillsPanel(sb) {
       detail.innerHTML = '<p class="sk-empty">Les données n’ont pas pu être chargées.</p>';
       return;
     }
-    skills = s.data || []; agents = a.data || []; links = k.data || []; evaluations = e?.data || []; loaded = true;
+    skills = s.data || []; agents = a.data || []; links = k.data || []; evaluationAvailable = Array.isArray(e?.data); evaluations = e?.data || []; loaded = true;
     $("#skills-total").textContent = String(skills.length);
     $("#skills-assigned").textContent = String(links.length);
     $("#skills-agents").textContent = String(agents.length);
     const cats = [...new Set(skills.map(x=>x.categorie || "transversal"))];
     $("#skills-categories").textContent = String(cats.length);
-    $("#skills-evaluations").textContent = String(evaluations.length);
+    $("#skills-evaluations").textContent = evaluationAvailable ? String(evaluations.length) : "—";
     const sel = $("#skills-category");
     sel.innerHTML = '<option value="">Toutes les familles</option>' + CATEGORIES.filter(c=>cats.includes(c)).map(c=>'<option value="'+c+'">'+LABELS[c]+'</option>').join("");
     render();
