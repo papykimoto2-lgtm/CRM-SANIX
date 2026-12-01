@@ -104,36 +104,45 @@ revoke all on public.ai_skill_versions, public.ai_skill_proposals, public.ai_ski
 grant select, insert, update, delete on public.ai_skill_versions, public.ai_skill_proposals, public.ai_skill_evaluations to service_role;
 grant usage, select on all sequences in schema public to service_role;
 
--- Historique immuable des versions publiées : une modification de méthode crée une version distincte.
-create or replace function public.ai_skill_version_snapshot() returns trigger
-language plpgsql set search_path = public as $$
-declare v integer;
+-- Historique immuable des versions publiées. Le numéro est préparé avant écriture,
+-- puis la photographie est insérée après écriture pour respecter la FK vers ai_skills.
+create or replace function public.ai_skill_version_prepare() returns trigger
+language plpgsql set search_path = public as $
 begin
   if tg_op = 'INSERT' then
-    v := greatest(new.version, 1);
-    new.version := v;
-    insert into public.ai_skill_versions(skill_code, version, nom, description, contenu, metadata, motif)
-    values (new.code, v, new.nom, new.description, new.contenu,
-      jsonb_build_object('categorie',new.categorie,'niveau',new.niveau,'outils_requis',new.outils_requis,
-        'entrees',new.entrees,'sorties',new.sorties,'criteres_qualite',new.criteres_qualite,'tests_acceptation',new.tests_acceptation),
-      'Création initiale');
-    return new;
-  end if;
-  if new.nom is distinct from old.nom or new.description is distinct from old.description or new.contenu is distinct from old.contenu then
-    v := old.version + 1;
-    new.version := v;
+    new.version := greatest(new.version, 1);
+  elsif new.nom is distinct from old.nom or new.description is distinct from old.description or new.contenu is distinct from old.contenu then
+    new.version := old.version + 1;
     new.updated_at := now();
-    insert into public.ai_skill_versions(skill_code, version, nom, description, contenu, metadata, motif)
-    values (new.code, v, new.nom, new.description, new.contenu,
-      jsonb_build_object('categorie',new.categorie,'niveau',new.niveau,'outils_requis',new.outils_requis,
-        'entrees',new.entrees,'sorties',new.sorties,'criteres_qualite',new.criteres_qualite,'tests_acceptation',new.tests_acceptation),
-      'Évolution de la méthode');
   end if;
   return new;
-end $$;
+end $;
 
+create or replace function public.ai_skill_version_snapshot() returns trigger
+language plpgsql set search_path = public as $
+declare v_motif text;
+begin
+  if tg_op = 'INSERT' then
+    v_motif := 'Création initiale';
+  elsif new.version is distinct from old.version then
+    v_motif := 'Évolution de la méthode';
+  else
+    return new;
+  end if;
+  insert into public.ai_skill_versions(skill_code, version, nom, description, contenu, metadata, motif)
+  values (new.code, new.version, new.nom, new.description, new.contenu,
+    jsonb_build_object('categorie',new.categorie,'niveau',new.niveau,'outils_requis',new.outils_requis,
+      'entrees',new.entrees,'sorties',new.sorties,'criteres_qualite',new.criteres_qualite,'tests_acceptation',new.tests_acceptation),
+    v_motif)
+  on conflict (skill_code,version) do nothing;
+  return new;
+end $;
+
+drop trigger if exists ai_skill_version_prepare on public.ai_skills;
+create trigger ai_skill_version_prepare before insert or update on public.ai_skills
+for each row execute function public.ai_skill_version_prepare();
 drop trigger if exists ai_skill_version_snapshot on public.ai_skills;
-create trigger ai_skill_version_snapshot before insert or update on public.ai_skills
+create trigger ai_skill_version_snapshot after insert or update on public.ai_skills
 for each row execute function public.ai_skill_version_snapshot();
 
 -- Capture des 21 compétences déjà présentes sans réécrire leurs méthodes.
