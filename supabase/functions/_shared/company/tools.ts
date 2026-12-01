@@ -565,13 +565,15 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     const note = num(i.note, 0, 100, 0), commentaire = txt(i.commentaire, 2000, "commentaire", 3);
     // Une note humaine explicite alimente les évaluations de compétences uniquement
     // pour les compétences déjà rattachées à cette mission (aucune inférence).
-    const { data: skillEval, error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
+    const { error: evalError } = await db().from("ai_agent_tasks").update({ evaluation: note, evaluation_commentaire: commentaire }).eq("id", t.id);
+    if (evalError) throw new Error(evalError.message);
+    const { error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
       p_task_id: t.id,
       p_score: note,
       p_commentaire: commentaire,
       p_evaluator_agent_id: ctx.agent.id,
     });
-    if (skillEvalError) throw new Error("Enregistrement de l'évaluation des compétences impossible : " + skillEvalError.message);
+    if (skillEvalError) console.error("evaluation competences:", skillEvalError.message);
     await db().from("ai_agent_communications").insert({ de_agent_id: ctx.agent.id, vers_agent_id: t.agent_id, task_id: t.id, type: "decision",
       objet: `Évaluation : ${note}/100 — ${clip(t.titre, 100)}`, contenu: commentaire });
     move(ctx, ctx.agent.id, `eval:${t.agent_id}`, { lieu: "poste_agent", cible: t.agent_id, ms: 8000, motif: "evaluation" });

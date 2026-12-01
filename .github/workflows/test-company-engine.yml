@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - fix/parent-task-completion-guard
-      - feat/skills-engine-v4-evidence-evaluation
     paths:
       - "supabase/functions/_shared/**"
       - "supabase/functions/tests/**"

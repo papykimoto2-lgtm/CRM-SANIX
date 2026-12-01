@@ -4231,13 +4231,15 @@ var IMPL = {
     const mine = t.donneur_agent_id === ctx.agent.id || ctx.org.descendants(ctx.agent.id).has(t.agent_id);
     if (!mine) throw new Error("Autorit\xE9 insuffisante pour \xE9valuer cette mission");
     const note = num(i.note, 0, 100, 0), commentaire = txt(i.commentaire, 2e3, "commentaire", 3);
-    const { data: skillEval, error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
+    const { error: evalError } = await db().from("ai_agent_tasks").update({ evaluation: note, evaluation_commentaire: commentaire }).eq("id", t.id);
+    if (evalError) throw new Error(evalError.message);
+    const { error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
       p_task_id: t.id,
       p_score: note,
       p_commentaire: commentaire,
       p_evaluator_agent_id: ctx.agent.id
     });
-    if (skillEvalError) throw new Error("Enregistrement de l'\xE9valuation des comp\xE9tences impossible : " + skillEvalError.message);
+    if (skillEvalError) console.error("evaluation competences:", skillEvalError.message);
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id,
       vers_agent_id: t.agent_id,
