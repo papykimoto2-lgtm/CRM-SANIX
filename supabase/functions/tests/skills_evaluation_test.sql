@@ -15,9 +15,10 @@ declare
   v_proof jsonb;
 begin
   select id into v_dept from public.ai_departments order by id limit 1;
-  insert into public.ai_agents(code, nom, fonction, departement_id, niveau)
-  values ('test_skills_v4_manager', 'Responsable test V4', 'Responsable de test', coalesce(v_dept, 'direction'), 1)
-  returning id into v_manager;
+  select id into v_manager from public.ai_agents
+  where niveau = 1 and archived_at is null
+  order by created_at limit 1;
+  if v_manager is null then raise exception 'V4 test requires the seeded general director'; end if;
 
   insert into public.ai_agents(code, nom, fonction, departement_id, niveau, manager_id)
   values ('test_skills_v4_agent', 'Agent test V4', 'Agent de test', coalesce(v_dept, 'direction'), 3, v_manager)
