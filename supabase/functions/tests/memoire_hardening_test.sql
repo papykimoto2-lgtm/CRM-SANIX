@@ -3,14 +3,19 @@ begin;
 
 do $test$
 declare
-  v_dept text; v_agent uuid; v_txt text; v_n int; v_arch int; r record;
+  v_dept text; v_manager uuid; v_agent uuid; v_txt text; v_n int; v_arch int; r record;
 begin
   select id into v_dept from public.ai_departments order by id limit 1;
   if v_dept is null then
     insert into public.ai_departments(id, nom, mission, couleur) values ('test_mem', 'Département test mémoire', 'Test', '#000000') returning id into v_dept;
   end if;
-  insert into public.ai_agents(code, nom, fonction, departement_id, niveau)
-  values ('test_mem_agent', 'Agent test mémoire', 'Agent de test', v_dept, 3) returning id into v_agent;
+  select id into v_manager from public.ai_agents where niveau = 1 and archived_at is null order by created_at limit 1;
+  if v_manager is null then
+    insert into public.ai_agents(code, nom, fonction, departement_id, niveau)
+    values ('test_mem_dg', 'DG test mémoire', 'Direction test', v_dept, 1) returning id into v_manager;
+  end if;
+  insert into public.ai_agents(code, nom, fonction, departement_id, niveau, manager_id)
+  values ('test_mem_agent', 'Agent test mémoire', 'Agent de test', v_dept, 3, v_manager) returning id into v_agent;
 
   -- Filtre d'écriture : secrets, e-mails, téléphones masqués ; montants intacts.
   insert into public.ai_agent_memory(agent_id, contenu)
