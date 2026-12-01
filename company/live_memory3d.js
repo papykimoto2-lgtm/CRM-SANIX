@@ -63,7 +63,8 @@ export function createMemoryBrain3D(host){
  scene.add(new THREE.HemisphereLight(0xc5efff,0x07172a,1.5));const key=new THREE.DirectionalLight(0xe8f8ff,2.1);key.position.set(-4,5,7);scene.add(key);const fill=new THREE.DirectionalLight(0x36bce8,1.2);fill.position.set(5,1,4);scene.add(fill);const rim=new THREE.DirectionalLight(0x665bff,1.5);rim.position.set(0,3,-5);scene.add(rim);
  const brain=new THREE.Group();scene.add(brain);
  const cortexMats=[];
- for(const side of [-1,1]){const hemi=makeHemisphere(side);brain.add(hemi);cortexMats.push(hemi.material);makeSulci(brain,side);}
+ const hemiMeshes=[];
+ for(const side of [-1,1]){const hemi=makeHemisphere(side);hemi.userData.side=side;hemiMeshes.push(hemi);brain.add(hemi);cortexMats.push(hemi.material);makeSulci(brain,side);}
  // Fissure interhémisphérique, cervelet et tronc cérébral.
  const fissure=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(0,1.3,.1),new THREE.Vector3(0,.7,.35),new THREE.Vector3(0,0,.48),new THREE.Vector3(0,-.7,.22)]),48,.025,8,false),new THREE.MeshBasicMaterial({color:0x092b43,transparent:true,opacity:.7}));brain.add(fissure);
  makeCerebellum(brain);
@@ -75,7 +76,7 @@ export function createMemoryBrain3D(host){
  for(let i=0;i<180;i++){const side=i%2?1:-1,a=i*2.39996,r=.12+((i*17)%100)/100*.30;dummy.position.set(side*.57+Math.cos(a)*r*.5,-.48+Math.sin(a)*r*.38,-.18+Math.sin(a*1.7)*.42);dummy.scale.setScalar(.7);dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);}
  memoryNodes.instanceMatrix.needsUpdate=true;
  // Agents positionnés sur la surface corticale, avec une voie dédiée vers l'hippocampe.
- const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[];
+ const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[],memRows=[];
  function update(data={}){
   const memories=Array.isArray(data)?data:(data.memories||[]),agents=Array.isArray(data.agents)?data.agents:[],assignments=Array.isArray(data.skillAssignments)?data.skillAssignments:[],evaluations=Array.isArray(data.skillEvaluations)?data.skillEvaluations:[],evaluationAccess=data.skillEvaluationsAvailable!==false;
   for(let i=agentGroup.children.length-1;i>=0;i--){const o=agentGroup.children[i];agentGroup.remove(o);o.geometry?.dispose?.();if(o.material?.map)o.material.map.dispose();o.material?.dispose?.();}
@@ -101,11 +102,30 @@ export function createMemoryBrain3D(host){
    const curve=new THREE.CatmullRomCurve3([p.clone(),mid,target]);
    const pulse=new THREE.Mesh(new THREE.SphereGeometry(.027,10,8),new THREE.MeshBasicMaterial({color:0xffd18a}));
    agentGroup.add(pulse);flowParticles.push({mesh:pulse,curve,offset:i*.17});
-   agentMeshes.push({mesh:marker,agent:a,skills:ownSkills.length,evaluations:ownScores.length,score:meanScore});
+   agentMeshes.push({mesh:marker,agent:a,side,skills:ownSkills.length,evaluations:ownScores.length,score:meanScore});
   });
   const rows=memories.slice(0,180);
+  memRows=rows;
   for(let i=0;i<180;i++){const visible=i<rows.length,side=i%2?1:-1,a=i*2.39996,r=.10+((i*17)%100)/100*.34;dummy.position.set(side*.57+Math.cos(a)*r*.5,-.48+Math.sin(a)*r*.38,-.18+Math.sin(a*1.7)*.42);dummy.scale.setScalar(visible?.75+(Number(rows[i]?.importance)||1)*.06:0);dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);const m=rows[i],score=Number(m?.fiabilite),col=m?.statut==="valide"&&Number.isFinite(score)&&score>=80?0x35d89a:Number.isFinite(score)&&score>=50?0x50b9ff:0xffbd62;memoryNodes.setColorAt(i,new THREE.Color(visible?col:0xffd18a));}
   memoryNodes.instanceMatrix.needsUpdate=true;if(memoryNodes.instanceColor)memoryNodes.instanceColor.needsUpdate=true;
+ }
+ // Sélection dans le volume 3D : agents du cortex, neurones des hippocampes, puis hémisphère entier (résumé).
+ const memLocal=i=>{const side=i%2?1:-1,a=i*2.39996,r=.10+((i*17)%100)/100*.34;return new THREE.Vector3(side*.57+Math.cos(a)*r*.5,-.48+Math.sin(a)*r*.38,-.18+Math.sin(a*1.7)*.42);};
+ function pick(clientX,clientY){
+  if(!active||disposed)return null;
+  const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return null;
+  const px=clientX-rect.left,py=clientY-rect.top;
+  brain.updateMatrixWorld(true);camera.updateMatrixWorld(true);
+  const toScreen=v=>{const p=v.clone().project(camera);return{x:(p.x+1)/2*rect.width,y:(1-p.y)/2*rect.height,z:p.z};};
+  let best=null,bestScore=Infinity;
+  for(const m of agentMeshes){const q=toScreen(m.mesh.getWorldPosition(new THREE.Vector3())),d=Math.hypot(q.x-px,q.y-py)/20;if(d<1&&d<bestScore){bestScore=d;best={type:"agent",agent:m.agent,side:m.side};}}
+  for(let i=0;i<memRows.length;i++){const q=toScreen(memLocal(i).applyMatrix4(brain.matrixWorld)),d=Math.hypot(q.x-px,q.y-py)/13;if(d<1&&d<bestScore){bestScore=d;best={type:"memory",memory:memRows[i],side:i%2?1:-1};}}
+  if(best)return best;
+  const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(px/rect.width*2-1,-(py/rect.height)*2+1),camera);
+  const hit=ray.intersectObjects(hemiMeshes,false)[0];
+  if(!hit)return null;
+  const side=brain.worldToLocal(hit.point.clone()).x<0?-1:1;
+  return{type:"hemisphere",side,agents:agentMeshes.filter(m=>m.side===side).map(m=>m.agent),memories:memRows.filter((_,i)=>(i%2?1:-1)===side)};
  }
  let active=false,raf=0,last=0,disposed=false,observer=null,cameraSource=null,hostH=1,zoomLevel=1;
  let yaw=0,pitch=.035,autoRotate=true,pauseUntil=0;
@@ -116,7 +136,7 @@ export function createMemoryBrain3D(host){
  function setActive(v){active=!!v;canvas.style.display=active?"block":"none";if(active){resize();if(!raf){last=performance.now();raf=requestAnimationFrame(frame);}}else if(raf){cancelAnimationFrame(raf);raf=0;}}
  function destroy(){disposed=true;setActive(false);observer?.disconnect();renderer.dispose();canvas.remove();scene.traverse(o=>{o.geometry?.dispose?.();if(Array.isArray(o.material))o.material.forEach(m=>m.dispose?.());else{o.material?.map?.dispose?.();o.material?.dispose?.();}});}
  observer=new ResizeObserver(resize);observer.observe(host);resize();
- return{setActive,update,resize,destroy,setCameraSource(fn){cameraSource=typeof fn==="function"?fn:null;},
+ return{setActive,update,resize,destroy,pick,setCameraSource(fn){cameraSource=typeof fn==="function"?fn:null;},
   rotate(dx=0,dy=0){yaw=(yaw+Number(dx||0)*.008)%TAU;pitch=clamp(pitch+Number(dy||0)*.006,-.72,.72);pauseUntil=performance.now()+3500;},
   resetView(){yaw=0;pitch=.035;autoRotate=true;pauseUntil=0;},
   setAutoRotate(v){autoRotate=!!v;pauseUntil=0;return autoRotate;},isAutoRotate(){return autoRotate;},

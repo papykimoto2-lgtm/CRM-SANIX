@@ -1314,6 +1314,18 @@ const api3d = {
   onAgent: (a) => { D.relationSel = null; D.prospectSel = null; D.sel = a.id; renderDetail(); },
   onMemory: (m) => { const el = $("#relations-memory-detail"); if (!el) return; const status = m.statut === "valide" ? "Connaissance validée" : "Expérience / à vérifier"; const tags = Array.isArray(m.tags) ? m.tags : []; const trust = m.fiabilite == null ? "non calculé" : `${m.fiabilite}/100 (indice indicatif, pas une probabilité)`; el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 MÉMOIRE ACTIVE · #${esc(m.id)}</b><p>${esc(m.contenu || "Souvenir sans contenu")}</p><small>${esc(m.agent_nom || (m.agent_id ? nameOf(m.agent_id) : "Mémoire partagée"))} · ${esc(status)} · importance ${esc(m.importance ?? "—")}</small><small>Fiabilité : ${esc(trust)}${m.a_revalider ? " · à revalider" : ""}</small><small>Preuve : ${esc(m.niveau_preuve ?? "non renseignée")} · ${esc(m.source || "source non renseignée")}</small>${tags.length ? `<small>Tags : ${esc(tags.join(" · "))}</small>` : ""}<small>${esc(ago(m.created_at))}${m.task_id ? ` · Mission ${esc(m.task_id)}` : ""}</small>`; el.hidden = false; },
   onRelation: (r) => { D.relationSel = r; if (r) { D.sel = r.agent.id; D.prospectNetworkOrigin = { relation: r }; D.prospectSel = r.prospect; renderDetail(); window.__jarvis?.explainRelation?.(r); } else { D.relationSel = null; } },
+  onBrainPick: (x, y) => {
+    const r = memoryBrain3d?.pick(x, y); if (!r) return false;
+    if (r.type === "agent") { api3d.onAgent(r.agent); return true; }
+    if (r.type === "memory") { api3d.onMemory(r.memory); return true; }
+    const el = $("#relations-memory-detail"); if (!el) return false;
+    const ok = r.memories.filter((m) => m.statut === "valide").length, shared = r.memories.filter((m) => !m.agent_id).length;
+    el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE" : "DROIT"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`
+      + (r.agents.length ? `<p>${r.agents.slice(0, 12).map((a) => esc(a.nom || a.code || "Agent")).join(" · ")}</p>` : "")
+      + r.memories.slice(0, 5).map((m) => `<small>• ${esc(clip(m.contenu, 110))}</small>`).join("")
+      + `<small>Touchez un agent ou un neurone doré pour son détail.</small>`;
+    el.hidden = false; return true;
+  },
   onRotate: (dx, dy) => memoryBrain3d?.rotate(dx, dy),
   onReset: () => memoryBrain3d?.resetView(),
   onClearSelection: () => { D.relationSel = null; D.prospectSel = null; D.prospectNetworkOrigin = null; D.sel = null; $("#detail").hidden = true; renderDetail(); },

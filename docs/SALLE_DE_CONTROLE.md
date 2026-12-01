@@ -21,6 +21,8 @@ Fenêtre d'affichage en direct de l'activité des agents, pour un second écran,
 - Boutons : zoom +/−, vue d'ensemble, rotation automatique, plein cadre (masque les panneaux).
 - Repli automatique en vue 2D si WebGL est indisponible ; `?2d` force la vue 2D.
 
+**Cerveau 3D (vue Mémoire active)** : cliquer un agent du cortex ou un neurone doré ouvre son détail ; cliquer l'hémisphère gauche ou droit ouvre un résumé (agents, souvenirs validés / à vérifier / partagés). Glisser fait tourner le cerveau.
+
 **Jarvis** (Web Speech API du navigateur, sans clé ni service tiers ; Chrome/Edge/Safari) :
 - 🎤 (orbe) : parler une fois ; 🖐 mains libres : dire « Jarvis » pour l'appeler ; 🔊 voix on/off ; saisie au clavier toujours possible.
 - Réponses calculées localement sur les données réelles : situation, fiches du jour / total, qui travaille, blocages, santé, validations, budget, avancement d'un logiciel (« où en est AutoGarage ? »), ce que fait un agent.
