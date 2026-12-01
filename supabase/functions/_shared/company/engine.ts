@@ -165,13 +165,23 @@ async function buildBrief(ctx: CoCtx): Promise<Brief> {
   }
 
   // Direction : organisation, capacité, historique de la conversation avec le président
-  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent")) {
+  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent") || agent.outils.includes("transmettre")) {
     const { data: open } = await db().from("ai_agent_tasks").select("agent_id").in("statut", [...OPEN_STATES]).limit(2000);
     const charge = new Map<string, number>();
     for (const t of open ?? []) charge.set(t.agent_id, (charge.get(t.agent_id) ?? 0) + 1);
+    const { data: skillsByAgent, error: skillListError } = await db().from("ai_agent_skills")
+      .select("agent_id, skill_code, ai_skills!inner(nom, actif, statut_validation)")
+      .eq("ai_skills.actif", true).eq("ai_skills.statut_validation", "validee");
+    const skillMap = new Map<string, string[]>();
+    for (const row of skillsByAgent ?? []) {
+      const a = row as any;
+      const list = skillMap.get(a.agent_id) ?? [];
+      list.push(a.skill_code);
+      skillMap.set(a.agent_id, list);
+    }
     const lignes = org.agents.slice(0, 90).map((a) =>
-      `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "—"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | rôle : ${a.role_code ?? "—"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"}`);
-    L.push(`Organisation actuelle (${org.agents.length} agents) :\n${lignes.join("\n")}\nRègle d'affectation : confie une mission à l'agent qui porte le rôle et les outils CRM nécessaires (qualifier un prospect = update_prospect ; écrire = send_message ; rechercher = create_prospect). Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
+      `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "—"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | rôle : ${a.role_code ?? "—"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"} | compétences validées : ${skillListError ? "lecture indisponible" : (skillMap.get(a.id) ?? []).join(", ") || "aucune"}`);
+    L.push(`Organisation actuelle (${org.agents.length} agents) :\\n${lignes.join("\\n")}\\nRègle d'affectation : confie une mission à l'agent qui porte le rôle, les outils CRM et les compétences validées nécessaires. Utilise uniquement les codes affichés pour l'agent choisi ; si la lecture est indisponible, ne renseigne aucun code. Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
     const { data: st } = await db().rpc("ai_budget_status");
     if (st) {
       L.push(`Gouvernance : agents actifs ${st.agents_actifs}/${st.max_agents_actifs} · créations aujourd'hui ${st.creations_jour}/${st.max_creations_jour} · missions actives ${st.missions_actives}/${st.max_missions_actives} · budget IA du jour ${st.jour_usd}/${st.budget_jour_usd} $ · du mois ${st.mois_usd}/${st.budget_mois_usd} $ · plafond par agent ${gov.budget_agent_jour_usd} $/jour · création autonome : ${gov.creation_autonome ? "oui" : "non (validation du président)"} · communication externe : ${gov.communication_externe}.`);
