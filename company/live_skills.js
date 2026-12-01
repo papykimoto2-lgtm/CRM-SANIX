@@ -28,6 +28,7 @@ export function initSkillsPanel(sb) {
     $("#skills-agents").textContent = String(agents.length);
     const cats = [...new Set(skills.map(x=>x.categorie || "transversal"))];
     $("#skills-categories").textContent = String(cats.length);
+    $("#skills-evaluations").textContent = String(evaluations.length);
     const sel = $("#skills-category");
     sel.innerHTML = '<option value="">Toutes les familles</option>' + CATEGORIES.filter(c=>cats.includes(c)).map(c=>'<option value="'+c+'">'+LABELS[c]+'</option>').join("");
     render();
