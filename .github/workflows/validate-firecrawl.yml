@@ -65,6 +65,9 @@ jobs:
         run: |
           grep -q "firecrawl_scrape" supabase/deploy/ai-sales-director/index.ts
           grep -q "firecrawl_scrape" supabase/deploy/ai-company/index.ts
+          grep -Fq "COMP\xC9TENCES VALID\xC9ES AFFECT\xC9ES" supabase/deploy/ai-company/index.ts
+          grep -Fq "attachTaskSkills" supabase/deploy/ai-company/index.ts
+          grep -Fq "attachTaskSkills" supabase/deploy/whatsapp-webhook/index.ts
 
       - name: Commit generated deployment bundles to the working branch
         if: github.event_name == 'push' || github.event_name == 'pull_request'

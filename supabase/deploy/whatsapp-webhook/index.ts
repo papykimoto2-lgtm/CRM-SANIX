@@ -3656,7 +3656,8 @@ function companySchemas(departmentIds) {
       titre: str(),
       instructions: str(),
       donnees: str("Donn\xE9es \xE0 transmettre (texte, listes, identifiants de prospects)"),
-      priorite: int("1 (urgent) \xE0 5")
+      priorite: int("1 (urgent) \xE0 5"),
+      skill_codes: arr("Codes exacts des comp\xE9tences valid\xE9es de l'agent destinataire, affich\xE9es dans le brief. Ne rien deviner.")
     }, ["agent_code", "titre", "instructions", "donnees"]),
     creer_agent: T("creer_agent", `Cr\xE9e un collaborateur IA subordonn\xE9 avec son cahier des charges. V\xE9rifie d'abord l'organisation : ne cr\xE9e pas de doublon. Outils attribuables : ${catalogText()}.`, {
       nom: str("Nom de l'agent (ex. \xAB IA Lead Qualifier \xBB)"),
@@ -3695,7 +3696,8 @@ function companySchemas(departmentIds) {
       entrees: str("Donn\xE9es d'entr\xE9e (optionnel)"),
       depend_de: arr("Ids de missions pr\xE9alables (optionnel)"),
       produit: str("Logiciel concern\xE9 : identifiant d'un logiciel actif du catalogue (optionnel ; h\xE9rit\xE9 de ta mission si absent)"),
-      resultat_attendu: str("R\xE9sultat v\xE9rifiable attendu \xE0 la cl\xF4ture (optionnel mais recommand\xE9)")
+      resultat_attendu: str("R\xE9sultat v\xE9rifiable attendu \xE0 la cl\xF4ture (optionnel mais recommand\xE9)"),
+      skill_codes: arr("Codes exacts des comp\xE9tences valid\xE9es de l'agent destinataire, affich\xE9es dans le brief. Ne rien deviner.")
     }, ["agent_code", "titre", "description", "objectifs", "priorite"]),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'\xE0 la fin de tes sous-missions ou de ta r\xE9union ; tu seras relanc\xE9 avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail termin\xE9 d'un subordonn\xE9.", {
@@ -3749,6 +3751,28 @@ function mustFind(ctx, code, champ = "agent_code") {
 }
 function mustCommand(ctx, target) {
   if (!ctx.org.commands(ctx.agent, target)) throw new Error(`Autorit\xE9 insuffisante : ${target.nom} n'est pas ton subordonn\xE9`);
+}
+async function attachTaskSkills(taskId, agentId, raw, linkedBy) {
+  const codes = [...new Set(list(raw, 10, 100).map((x) => x.trim()))];
+  if (!codes.length) return [];
+  const { data: assigned, error } = await db().from("ai_agent_skills").select("skill_code, ai_skills!inner(code, actif, statut_validation)").eq("agent_id", agentId).in("skill_code", codes);
+  if (error) throw new Error(`Lecture des comp\xE9tences affect\xE9es impossible : ${error.message}`);
+  const valid = new Set((assigned ?? []).filter(
+    (x) => x.ai_skills?.actif === true && x.ai_skills?.statut_validation === "validee"
+  ).map((x) => x.skill_code));
+  const invalid = codes.filter((code) => !valid.has(code));
+  if (invalid.length) throw new Error(`Comp\xE9tences non affect\xE9es, inactives ou non valid\xE9es pour cet agent : ${invalid.join(", ")}`);
+  const linked = [];
+  for (const skill_code of codes) {
+    const { data, error: linkError } = await db().rpc("ai_task_link_skill", {
+      p_task_id: taskId,
+      p_skill_code: skill_code,
+      p_linked_by: linkedBy
+    });
+    if (linkError || data?.ok !== true) throw new Error(linkError?.message ?? `Rattachement impossible : ${skill_code}`);
+    linked.push(skill_code);
+  }
+  return linked;
 }
 async function alertManager(ctx, agent, objet, contenu) {
   const to = agent.manager_id ?? ctx.agent.manager_id;
@@ -3952,6 +3976,12 @@ var IMPL = {
       priorite: num(i.priorite, 1, 5, 3)
     }).select("id").single();
     if (error) throw new Error(error.code === "23505" ? "Une mission identique est d\xE9j\xE0 ouverte pour cet agent : ne la recr\xE9e pas" : error.message);
+    try {
+      await attachTaskSkills(t.id, target.id, i.skill_codes, ctx.agent.code);
+    } catch (e) {
+      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+      throw e;
+    }
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id,
       vers_agent_id: target.id,
@@ -4163,6 +4193,12 @@ var IMPL = {
     const { data: actualTask, error: actualError } = await db().from("ai_agent_tasks").select("agent_id").eq("id", t.id).single();
     if (actualError || !actualTask?.agent_id) throw new Error(actualError?.message ?? "Agent r\xE9ellement affect\xE9 introuvable");
     const actualAgent = ctx.org.byId(actualTask.agent_id);
+    try {
+      await attachTaskSkills(t.id, actualTask.agent_id, i.skill_codes, ctx.agent.code);
+    } catch (e) {
+      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+      throw e;
+    }
     if (deps2.length) {
       const { error: e2 } = await db().from("ai_task_dependencies").insert(deps2.map((d) => ({ task_id: t.id, depend_de: d })));
       if (e2) {
@@ -4348,6 +4384,15 @@ ${task.objectifs.map((o) => `- ${o}`).join("\n")}`);
 <donnees_transmises>
 ${clip(task.entrees, 12e3)}
 </donnees_transmises>`);
+  const { data: assignedSkills, error: skillsError } = await db().from("ai_agent_skills").select("skill_code, ai_skills!inner(code, nom, description, actif, statut_validation)").eq("agent_id", agent.id).order("ordre");
+  if (skillsError) {
+    L.push("Comp\xE9tences attribu\xE9es : lecture indisponible. Ne renseigne aucun code de comp\xE9tence dans une d\xE9l\xE9gation.");
+  } else {
+    const validSkills = (assignedSkills ?? []).filter(
+      (x) => x.ai_skills?.actif === true && x.ai_skills?.statut_validation === "validee"
+    );
+    L.push(validSkills.length ? "COMP\xC9TENCES VALID\xC9ES AFFECT\xC9ES \xC0 TON PROFIL (codes exacts \xE0 utiliser uniquement si la mission les mobilise r\xE9ellement) :\\n" + validSkills.map((x) => `- ${x.skill_code} \u2014 ${x.ai_skills.nom} : ${clip(x.ai_skills.description, 220)}`).join("\\n") : "Aucune comp\xE9tence active et valid\xE9e n'est affect\xE9e \xE0 ton profil. Ne rattache aucune comp\xE9tence aux missions d\xE9l\xE9gu\xE9es.");
+  }
   const chain = [];
   let cur = task.parent_id;
   for (let n = 0; cur && n < 5; n++) {
@@ -4432,14 +4477,20 @@ D\xE9cisions : ${clip(pv.decisions, 1500)}`);
       }
     }
   }
-  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent")) {
+  if (agent.outils.includes("assigner_mission") || agent.outils.includes("creer_agent") || agent.outils.includes("transmettre")) {
     const { data: open } = await db().from("ai_agent_tasks").select("agent_id").in("statut", [...OPEN_STATES]).limit(2e3);
     const charge = /* @__PURE__ */ new Map();
     for (const t of open ?? []) charge.set(t.agent_id, (charge.get(t.agent_id) ?? 0) + 1);
-    const lignes = org.agents.slice(0, 90).map((a) => `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "\u2014"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | r\xF4le : ${a.role_code ?? "\u2014"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"}`);
-    L.push(`Organisation actuelle (${org.agents.length} agents) :
-${lignes.join("\n")}
-R\xE8gle d'affectation : confie une mission \xE0 l'agent qui porte le r\xF4le et les outils CRM n\xE9cessaires (qualifier un prospect = update_prospect ; \xE9crire = send_message ; rechercher = create_prospect). Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
+    const { data: skillsByAgent, error: skillListError } = await db().from("ai_agent_skills").select("agent_id, skill_code, ai_skills!inner(nom, actif, statut_validation)").eq("ai_skills.actif", true).eq("ai_skills.statut_validation", "validee");
+    const skillMap = /* @__PURE__ */ new Map();
+    for (const row of skillsByAgent ?? []) {
+      const a = row;
+      const list2 = skillMap.get(a.agent_id) ?? [];
+      list2.push(a.skill_code);
+      skillMap.set(a.agent_id, list2);
+    }
+    const lignes = org.agents.slice(0, 90).map((a) => `${a.code} | ${a.nom} | ${a.fonction} | ${a.departement_id} | N${a.niveau} | ${a.etat}/${a.activite} | chef : ${org.byId(a.manager_id)?.code ?? "\u2014"} | missions ouvertes : ${charge.get(a.id) ?? 0}${a.temporaire ? " | temporaire" : ""} | r\xF4le : ${a.role_code ?? "\u2014"} | outils CRM : ${a.outils.filter((t) => CRM_TOOL_NAMES.includes(t)).join(",") || "aucun"} | comp\xE9tences valid\xE9es : ${skillListError ? "lecture indisponible" : (skillMap.get(a.id) ?? []).join(", ") || "aucune"}`);
+    L.push(`Organisation actuelle (${org.agents.length} agents) :\\n${lignes.join("\\n")}\\nR\xE8gle d'affectation : confie une mission \xE0 l'agent qui porte le r\xF4le, les outils CRM et les comp\xE9tences valid\xE9es n\xE9cessaires. Utilise uniquement les codes affich\xE9s pour l'agent choisi ; si la lecture est indisponible, ne renseigne aucun code. Un agent sans l'outil ne peut pas terminer la mission : ne la lui confie pas.`);
     const { data: st } = await db().rpc("ai_budget_status");
     if (st) {
       L.push(`Gouvernance : agents actifs ${st.agents_actifs}/${st.max_agents_actifs} \xB7 cr\xE9ations aujourd'hui ${st.creations_jour}/${st.max_creations_jour} \xB7 missions actives ${st.missions_actives}/${st.max_missions_actives} \xB7 budget IA du jour ${st.jour_usd}/${st.budget_jour_usd} $ \xB7 du mois ${st.mois_usd}/${st.budget_mois_usd} $ \xB7 plafond par agent ${gov.budget_agent_jour_usd} $/jour \xB7 cr\xE9ation autonome : ${gov.creation_autonome ? "oui" : "non (validation du pr\xE9sident)"} \xB7 communication externe : ${gov.communication_externe}.`);

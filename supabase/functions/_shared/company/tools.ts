@@ -78,6 +78,7 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
     transmettre: T("transmettre", "Transmet un dossier à un collègue de ta direction (chaîne de traitement) ; ta mission peut ensuite se terminer. Interdit : renvoyer à quelqu'un déjà intervenu dans la chaîne.", {
       agent_code: str("Code du collègue"), titre: str(), instructions: str(),
       donnees: str("Données à transmettre (texte, listes, identifiants de prospects)"), priorite: int("1 (urgent) à 5"),
+      skill_codes: arr("Codes exacts des compétences validées de l'agent destinataire, affichées dans le brief. Ne rien deviner."),
     }, ["agent_code", "titre", "instructions", "donnees"]),
     creer_agent: T("creer_agent", `Crée un collaborateur IA subordonné avec son cahier des charges. Vérifie d'abord l'organisation : ne crée pas de doublon. Outils attribuables : ${catalogText()}.`, {
       nom: str("Nom de l'agent (ex. « IA Lead Qualifier »)"), fonction: str(), departement_id: dep,
@@ -103,6 +104,7 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
       entrees: str("Données d'entrée (optionnel)"), depend_de: arr("Ids de missions préalables (optionnel)"),
       produit: str("Logiciel concerné : identifiant d'un logiciel actif du catalogue (optionnel ; hérité de ta mission si absent)"),
       resultat_attendu: str("Résultat vérifiable attendu à la clôture (optionnel mais recommandé)"),
+      skill_codes: arr("Codes exacts des compétences validées de l'agent destinataire, affichées dans le brief. Ne rien deviner."),
     }, ["agent_code", "titre", "description", "objectifs", "priorite"]),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'à la fin de tes sous-missions ou de ta réunion ; tu seras relancé avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail terminé d'un subordonné.", {
@@ -149,6 +151,30 @@ function mustFind(ctx: CoCtx, code: unknown, champ = "agent_code"): AgentRow {
 }
 function mustCommand(ctx: CoCtx, target: AgentRow): void {
   if (!ctx.org.commands(ctx.agent, target)) throw new Error(`Autorité insuffisante : ${target.nom} n'est pas ton subordonné`);
+}
+
+/** Rattache uniquement les compétences explicitement choisies et déjà validées/attribuées à l'agent réel. */
+async function attachTaskSkills(taskId: string, agentId: string, raw: unknown, linkedBy: string): Promise<string[]> {
+  const codes = [...new Set(list(raw, 10, 100).map((x) => x.trim()))];
+  if (!codes.length) return [];
+  const { data: assigned, error } = await db().from("ai_agent_skills")
+    .select("skill_code, ai_skills!inner(code, actif, statut_validation)")
+    .eq("agent_id", agentId).in("skill_code", codes);
+  if (error) throw new Error(`Lecture des compétences affectées impossible : ${error.message}`);
+  const valid = new Set((assigned ?? []).filter((x: any) =>
+    x.ai_skills?.actif === true && x.ai_skills?.statut_validation === "validee"
+  ).map((x: any) => x.skill_code));
+  const invalid = codes.filter((code) => !valid.has(code));
+  if (invalid.length) throw new Error(`Compétences non affectées, inactives ou non validées pour cet agent : ${invalid.join(", ")}`);
+  const linked: string[] = [];
+  for (const skill_code of codes) {
+    const { data, error: linkError } = await db().rpc("ai_task_link_skill", {
+      p_task_id: taskId, p_skill_code: skill_code, p_linked_by: linkedBy,
+    });
+    if (linkError || data?.ok !== true) throw new Error(linkError?.message ?? `Rattachement impossible : ${skill_code}`);
+    linked.push(skill_code);
+  }
+  return linked;
 }
 async function alertManager(ctx: CoCtx, agent: AgentRow, objet: string, contenu: string): Promise<void> {
   const to = agent.manager_id ?? ctx.agent.manager_id;
@@ -317,6 +343,12 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
       entrees: clip(i.donnees ?? "", 20000), priorite: num(i.priorite, 1, 5, 3),
     }).select("id").single();
     if (error) throw new Error(error.code === "23505" ? "Une mission identique est déjà ouverte pour cet agent : ne la recrée pas" : error.message);
+    try {
+      await attachTaskSkills(t.id, target.id, i.skill_codes, ctx.agent.code);
+    } catch (e) {
+      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+      throw e;
+    }
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id, vers_agent_id: target.id, task_id: t.id, type: "transmission",
       objet: clip(i.titre, 200), contenu: clip(i.instructions, 8000), donnees: { task_id: t.id, depuis: ctx.task.id },
@@ -492,6 +524,12 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
       .from("ai_agent_tasks").select("agent_id").eq("id", t.id).single();
     if (actualError || !actualTask?.agent_id) throw new Error(actualError?.message ?? "Agent réellement affecté introuvable");
     const actualAgent = ctx.org.byId(actualTask.agent_id);
+    try {
+      await attachTaskSkills(t.id, actualTask.agent_id, i.skill_codes, ctx.agent.code);
+    } catch (e) {
+      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+      throw e;
+    }
     if (deps.length) {
       const { error: e2 } = await db().from("ai_task_dependencies").insert(deps.map((d) => ({ task_id: t.id, depend_de: d })));
       if (e2) { await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id); throw new Error(e2.message); }
