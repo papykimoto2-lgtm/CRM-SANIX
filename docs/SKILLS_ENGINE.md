@@ -26,3 +26,12 @@ Les nouvelles tables ont RLS activé et aucun accès direct `anon` / `authentica
 
 ## Première vague
 La migration conserve les compétences déjà présentes, les classe et ajoute des compétences transversales : analyse documentaire et financière, prévision de trésorerie, gestion de projet, simulation, veille réglementaire, cartographie des acteurs, analyse géospatiale, contrôle de cohérence, rapports décisionnels, audit logiciel, conception de processus, extraction de données et gestion d'incident.
+
+## V4 — Évaluation fondée sur les preuves
+
+- Une compétence n'est évaluée que si elle a été explicitement rattachée à la mission par le moteur V3.
+- L'évaluation est déclenchée par la revue explicite d'un responsable via `evaluer_tache` ; aucun score LLM ou score automatique n'est fabriqué.
+- La note humaine, le commentaire, le statut de mission, le rapport, les résultats, la durée et le coût sont enregistrés dans `ai_skill_evaluations`.
+- La preuve conserve l'identifiant et le contexte de la mission ; les réévaluations mettent à jour la même ligne par couple mission/compétence.
+- Une mission non terminée ne peut pas être enregistrée comme réussite de compétence.
+- Sans compétence liée ou sans revue humaine, aucune évaluation n'est créée.

@@ -107,7 +107,7 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
       skill_codes: arr("Codes exacts des compétences validées de l'agent destinataire, affichées dans le brief. Ne rien deviner."),
     }, ["agent_code", "titre", "description", "objectifs", "priorite"]),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'à la fin de tes sous-missions ou de ta réunion ; tu seras relancé avec leurs rapports.", {}),
-    evaluer_tache: T("evaluer_tache", "Note (0-100) le travail terminé d'un subordonné.", {
+    evaluer_tache: T("evaluer_tache", "Note (0-100) le travail terminé d'un subordonné. La note alimente les compétences explicitement liées à la mission, avec les preuves disponibles.", {
       task_id: str(), note: int("0-100"), commentaire: str(),
     }),
     consulter_performance: T("consulter_performance", "Statistiques de ton équipe (missions, taux, qualité, délais, coût IA, incidents, score).", { jours: int("Période : 1 à 30 jours") }),
@@ -563,7 +563,15 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     const mine = t.donneur_agent_id === ctx.agent.id || ctx.org.descendants(ctx.agent.id).has(t.agent_id);
     if (!mine) throw new Error("Autorité insuffisante pour évaluer cette mission");
     const note = num(i.note, 0, 100, 0), commentaire = txt(i.commentaire, 2000, "commentaire", 3);
-    await db().from("ai_agent_tasks").update({ evaluation: note, evaluation_commentaire: commentaire }).eq("id", t.id);
+    // Une note humaine explicite alimente les évaluations de compétences uniquement
+    // pour les compétences déjà rattachées à cette mission (aucune inférence).
+    const { data: skillEval, error: skillEvalError } = await db().rpc("ai_skill_record_task_evaluation", {
+      p_task_id: t.id,
+      p_score: note,
+      p_commentaire: commentaire,
+      p_evaluator_agent_id: ctx.agent.id,
+    });
+    if (skillEvalError) throw new Error("Enregistrement de l'évaluation des compétences impossible : " + skillEvalError.message);
     await db().from("ai_agent_communications").insert({ de_agent_id: ctx.agent.id, vers_agent_id: t.agent_id, task_id: t.id, type: "decision",
       objet: `Évaluation : ${note}/100 — ${clip(t.titre, 100)}`, contenu: commentaire });
     move(ctx, ctx.agent.id, `eval:${t.agent_id}`, { lieu: "poste_agent", cible: t.agent_id, ms: 8000, motif: "evaluation" });

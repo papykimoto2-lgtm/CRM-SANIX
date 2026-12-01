@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - fix/parent-task-completion-guard
+      - feat/skills-engine-v4-evidence-evaluation
     paths:
       - "supabase/functions/_shared/**"
       - "supabase/functions/tests/**"
@@ -81,6 +82,9 @@ jobs:
             echo "Applying $migration"
             psql -v ON_ERROR_STOP=1 -d vc_tpl -f "$migration"
           done < <(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | sort)
+
+      - name: Test d'intégration — évaluation des compétences avec preuves
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/skills_evaluation_test.sql
 
       - name: Vérifier la migration de garde-fou
         run: |
