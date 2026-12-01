@@ -19,7 +19,7 @@ const ORIGIN = location.origin;
 const STATES = { run: ["Au travail", "#22D3EE"], wait: ["Coordonne ses équipes", "#A855F7"], valid: ["Attend une validation", "#F59E0B"], bad: ["Mission bloquée", "#EF4444"], queue: ["Mission en attente", "#64748B"], idle: ["Disponible", "#3B5A94"], off: ["Suspendu", "#475569"] };
 const TASK_C = { en_cours: "#22D3EE", attente_sous_taches: "#A855F7", attente_validation: "#F59E0B", a_faire: "#64748B", bloquee: "#EF4444", echouee: "#EF4444", terminee: "#22C55E" };
 const TASK_L = { en_cours: "En cours", attente_sous_taches: "Attend ses équipes", attente_validation: "À valider", a_faire: "À faire", bloquee: "Bloquée", echouee: "Échouée", terminee: "Terminée", annulee: "Annulée" };
-const D = { agents: [], depts: [], tasks: [], memoryTasks: [], memories: [], skillAssignments: [], skillEvaluations: [], tasks90: null, orderRows: null, execRows: null, execConfig: null, products: null, productAliases: null, actions: [], relationRows: [], created: {}, recent: [], todayRows: [], nToday: 0, nTotal: 0, approvals: 0, budget: null, costCenter: null, costCenter90: null, salesRows: null, offerRows: null, whatsapp: null, gov: null, prospectHistory: null, prospectNetworkOrigin: null, sel: null, taskFilter: "all", lastId: 0, first: true, fails: 0, journalAgent: "", journalKind: "" };
+const D = { agents: [], depts: [], tasks: [], memoryTasks: [], memories: [], skillAssignments: [], skillEvaluations: [], skillEvaluationsAvailable: false, tasks90: null, orderRows: null, execRows: null, execConfig: null, products: null, productAliases: null, actions: [], relationRows: [], created: {}, recent: [], todayRows: [], nToday: 0, nTotal: 0, approvals: 0, budget: null, costCenter: null, costCenter90: null, salesRows: null, offerRows: null, whatsapp: null, gov: null, prospectHistory: null, prospectNetworkOrigin: null, sel: null, taskFilter: "all", lastId: 0, first: true, fails: 0, journalAgent: "", journalKind: "" };
 let sb = null;
 
 // ───────── Configuration et session ─────────
@@ -80,7 +80,7 @@ async function pull() {
   if (!ag?.data || !tk?.data) throw safe.err ?? new Error("Données indisponibles");
   if (!D.depts.length) { const dp = await safe(sb.from("ai_departments").select("id,nom,couleur"), null); D.depts = dp?.data ?? []; }
   D.agents = ag.data; D.tasks = tk.data; D.actions = ac?.data ?? D.actions; D.relationRows = relationRows?.data ?? D.relationRows;
-  D.skillAssignments = skillAssignments?.data ?? D.skillAssignments; D.skillEvaluations = skillEvaluations?.data ?? D.skillEvaluations;
+  D.skillAssignments = skillAssignments?.data ?? D.skillAssignments; D.skillEvaluations = skillEvaluations?.data ?? D.skillEvaluations; D.skillEvaluationsAvailable = Array.isArray(skillEvaluations?.data);
   D.pendingApprovals = approvalRows?.data ?? [];
   D.communications = communicationRows?.data ?? [];
   if (cr?.data) { D.created = {}; for (const r of cr.data) if (r.task_id) D.created[r.task_id] = (D.created[r.task_id] ?? 0) + 1; }
@@ -1262,7 +1262,7 @@ function syncMemoryBrain3D() {
   }
   const active = requested && !!memoryBrain3d;
   relationsView?.setBrain3D(active);
-  memoryBrain3d?.update({ memories: D.memories || [], agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillEvaluations: D.skillEvaluations || [] });
+  memoryBrain3d?.update({ memories: D.memories || [], agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
   memoryBrain3d?.setActive(active);
 }
 const relationFilters = { agent: "", product: "", prospect: "" };
