@@ -6,6 +6,7 @@ import { SUPABASE_DEFAULT } from "./config.js";
 import { initJarvis } from "./live_voice.js";
 import { createProspectRelations } from "./live_relations.js";
 import { createMemoryBrain3D } from "./live_memory3d.js";
+import { initSkillsPanel } from "./live_skills.js";
 
 const $ = (s) => document.querySelector(s);
 const LS = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
@@ -1392,6 +1393,7 @@ async function boot() {
   window.__brain3d = () => memoryBrain3d;
   window.__jarvisApi = { D, sb, STATES, health, agentState, nameOf, agentById, OPENS, TASK_L, targetOf, get view() { return view3d; }, setFocus: (on) => { document.body.classList.toggle("focus", on); setTimeout(() => view3d?.resize(), 60); }, isFocus: () => document.body.classList.contains("focus"), fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()), refresh: () => cycle() };
   initJarvis(window.__jarvisApi, $("#stage3d").parentElement);
+  initSkillsPanel(sb);
   await cycle(); setInterval(() => cycle(), /[?&]fast/.test(location.search) ? 800 : 6000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) cycle(); });
 }
