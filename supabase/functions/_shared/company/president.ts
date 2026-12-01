@@ -39,7 +39,8 @@ export async function assignMission(op: Operator, body: Record<string, unknown>)
   const objectifs = Array.isArray(body.objectifs) ? body.objectifs.filter((x) => typeof x === "string" && x.trim()).slice(0, 8).map((x) => String(x).trim().slice(0, 300)) : [];
   const heures = body.echeance_heures ? int(body.echeance_heures, 1, 2160, 24) : null;
   return await create(op, agent, {
-    titre: text(body.titre, 200, "titre"), description: text(body.description, 8000, "description"), objectifs,
+    titre: text(body.titre, 200, "titre"),
+    description: (body.origine === "jarvis" ? "[Proposée par Jarvis, confirmée par le Président] " : "") + text(body.description, 8000, "description"), objectifs,
     priorite: int(body.priorite, 1, 5, 2), echeance: heures ? new Date(Date.now() + heures * 3600e3).toISOString() : null,
   }, "president_mission");
 }

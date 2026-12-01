@@ -37,9 +37,13 @@ Deno.serve(async (req) => {
     if (op.role === "commercial") throw new HttpError(403, "Réservé à la direction");
 
     if (action === "instruction") {
-      const contenu = typeof body.contenu === "string" ? body.contenu.trim() : "";
-      if (contenu.length < 3) throw new HttpError(400, "Instruction trop courte");
-      if (contenu.length > 4000) throw new HttpError(400, "Instruction trop longue (4 000 caractères maximum)");
+      const brut = typeof body.contenu === "string" ? body.contenu.trim() : "";
+      if (brut.length < 3) throw new HttpError(400, "Instruction trop courte");
+      if (brut.length > 4000) throw new HttpError(400, "Instruction trop longue (4 000 caractères maximum)");
+      // Une instruction relayée par Jarvis porte sa provenance : le DG ne la lit jamais comme une parole directe du Président.
+      const ORIGINES: Record<string, string> = { jarvis: "[Transmis par Jarvis sur confirmation du Président] ", jarvis_auto: "[Remontée automatique de Jarvis — sans validation du Président] " };
+      const marque = typeof body.origine === "string" ? ORIGINES[body.origine] : undefined;
+      const contenu = marque && !/^\[(Transmis par Jarvis|Remontée automatique de Jarvis)/.test(brut) ? marque + brut : brut;
 
       const { data: b, error: budgetError } = await db().rpc("ai_budget_check", { p_agent: null });
       if (budgetError || !b) throw new HttpError(503, "Contrôle du budget IA indisponible");

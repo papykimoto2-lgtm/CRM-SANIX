@@ -4784,7 +4784,7 @@ async function assignMission(op, body) {
   const heures = body.echeance_heures ? int2(body.echeance_heures, 1, 2160, 24) : null;
   return await create(op, agent, {
     titre: text(body.titre, 200, "titre"),
-    description: text(body.description, 8e3, "description"),
+    description: (body.origine === "jarvis" ? "[Propos\xE9e par Jarvis, confirm\xE9e par le Pr\xE9sident] " : "") + text(body.description, 8e3, "description"),
     objectifs,
     priorite: int2(body.priorite, 1, 5, 2),
     echeance: heures ? new Date(Date.now() + heures * 36e5).toISOString() : null
@@ -5722,9 +5722,12 @@ Deno.serve(async (req) => {
     const op = await requireOperator(req);
     if (op.role === "commercial") throw new HttpError(403, "R\xE9serv\xE9 \xE0 la direction");
     if (action === "instruction") {
-      const contenu = typeof body.contenu === "string" ? body.contenu.trim() : "";
-      if (contenu.length < 3) throw new HttpError(400, "Instruction trop courte");
-      if (contenu.length > 4e3) throw new HttpError(400, "Instruction trop longue (4 000 caract\xE8res maximum)");
+      const brut = typeof body.contenu === "string" ? body.contenu.trim() : "";
+      if (brut.length < 3) throw new HttpError(400, "Instruction trop courte");
+      if (brut.length > 4e3) throw new HttpError(400, "Instruction trop longue (4 000 caract\xE8res maximum)");
+      const ORIGINES = { jarvis: "[Transmis par Jarvis sur confirmation du Pr\xE9sident] ", jarvis_auto: "[Remont\xE9e automatique de Jarvis \u2014 sans validation du Pr\xE9sident] " };
+      const marque = typeof body.origine === "string" ? ORIGINES[body.origine] : void 0;
+      const contenu = marque && !/^\[(Transmis par Jarvis|Remontée automatique de Jarvis)/.test(brut) ? marque + brut : brut;
       const { data: b, error: budgetError } = await db().rpc("ai_budget_check", { p_agent: null });
       if (budgetError || !b) throw new HttpError(503, "Contr\xF4le du budget IA indisponible");
       if (b.ok === false) {
