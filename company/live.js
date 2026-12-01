@@ -204,7 +204,7 @@ function renderMissions() {
 }
 const ACT = {
   abonnement_reclamee: ["▶️", (p) => `prend la mission « ${clip(p.titre, 70)} »`], abonnement_cloturee: [(p) => (p.statut === "terminee" ? "✅" : "⚠️"), (p) => `clôture « ${clip(p.titre, 60)} » : ${(TASK_L[p.statut] ?? p.statut).toLowerCase()}`],
-  abonnement_prospect_cree: ["🆕", (p) => `nouvelle fiche : ${clip(p.entreprise, 50)}`], abonnement_message_prepare: ["✉️", (p) => `message ${esc(p.canal ?? "")} préparé, à valider`],
+  abonnement_prospect_cree: ["🆕", (p) => `nouvelle fiche : ${clip(p.entreprise, 50)}`], abonnement_message_prepare: ["✉️", (p) => `message ${p.canal ?? ""} préparé, à valider`],
   abonnement_assignation: ["🧭", (p) => `délègue : ${clip(p.titre, 60)}`], abonnement_evaluation: ["⭐", (p) => `évalue une mission : ${p.note}/100`], abonnement_qualification: ["🎯", () => "qualifie un prospect"],
   abonnement_etape: ["🚦", (p) => `pipeline : ${p.de} → ${p.vers}`], abonnement_rdv: ["📅", () => "rendez-vous réservé"], abonnement_offre: ["💼", () => "offre préparée"], abonnement_escalade: ["🙋", () => "escalade à un humain"],
   abonnement_memorisation: ["🧠", () => "retient une leçon"], abonnement_relance_planifiee: ["⏰", () => "relance planifiée"], abonnement_attente: ["⏳", () => "attend ses équipes"],
@@ -212,7 +212,7 @@ const ACT = {
 const actView = (a) => { const d = ACT[a.action], p = a.payload ?? {}; if (!d) return [a.ok === false ? "⚠️" : "⚙️", a.action.replace(/^abonnement_/, "").replace(/_/g, " ")]; return [typeof d[0] === "function" ? d[0](p) : d[0], d[1](p)]; };
 function renderFeed(markNew) {
   const fresh = D.actions.filter((a) => a.id > D.lastId);
-  $("#feed").innerHTML = D.actions.slice(0, 40).map((a) => { const [ic, tx] = actView(a); return `<div class="it ${markNew && a.id > D.lastId ? "new" : ""}"><span class="ic">${ic}</span><div><b>${esc(nameOf(a.agent_id))}</b> ${tx.replace(/</g, "&lt;")}<small>${ago(a.at)}</small></div></div>`; }).join("") || `<div class="muted">Aucune action récente.</div>`;
+  $("#feed").innerHTML = D.actions.slice(0, 40).map((a) => { const [ic, tx] = actView(a); return `<div class="it ${markNew && a.id > D.lastId ? "new" : ""}"><span class="ic">${ic}</span><div><b>${esc(nameOf(a.agent_id))}</b> ${esc(tx)}<small>${ago(a.at)}</small></div></div>`; }).join("") || `<div class="muted">Aucune action récente.</div>`;
   if (markNew) for (const a of fresh.slice(0, 6).reverse()) (view3d ? view3d.fx(a) : fx(a)); if (D.actions.length) D.lastId = Math.max(D.lastId, ...D.actions.map((a) => a.id));
 }
 function renderWorkfloor() {

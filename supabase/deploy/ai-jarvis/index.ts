@@ -685,10 +685,10 @@ async function loadFinanceSnapshot(message = "") {
 var LIMITE_PAR_MIN = 15;
 var MAX_CORPS = 2e5;
 async function limiter(userId) {
+  await audit({ agent: "jarvis", action: "jarvis_appel", ok: true, payload: { par: userId } });
   const depuis = new Date(Date.now() - 6e4).toISOString();
   const { count } = await db().from("ai_actions").select("id", { count: "exact", head: true }).eq("action", "jarvis_appel").eq("payload->>par", userId).gte("at", depuis);
-  if ((count ?? 0) >= LIMITE_PAR_MIN) throw new HttpError(429, "Trop de demandes : patientez une minute");
-  await audit({ agent: "jarvis", action: "jarvis_appel", ok: true, payload: { par: userId } });
+  if ((count ?? 0) > LIMITE_PAR_MIN) throw new HttpError(429, "Trop de demandes : patientez une minute");
 }
 async function revalider(actions) {
   const agentIds = /* @__PURE__ */ new Set(), rids = /* @__PURE__ */ new Set();

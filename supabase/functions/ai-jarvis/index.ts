@@ -107,11 +107,12 @@ async function loadFinanceSnapshot(message = ""): Promise<Record<string, unknown
 const LIMITE_PAR_MIN = 15, MAX_CORPS = 200_000;
 /** #6 : limite de débit par opérateur (journal ai_actions : partagé entre instances). */
 async function limiter(userId: string): Promise<void> {
+  // Journalise d'abord puis compte : des requêtes parallèles ne peuvent plus passer toutes sous la limite.
+  await audit({ agent: "jarvis", action: "jarvis_appel", ok: true, payload: { par: userId } });
   const depuis = new Date(Date.now() - 60_000).toISOString();
   const { count } = await db().from("ai_actions").select("id", { count: "exact", head: true })
     .eq("action", "jarvis_appel").eq("payload->>par", userId).gte("at", depuis);
-  if ((count ?? 0) >= LIMITE_PAR_MIN) throw new HttpError(429, "Trop de demandes : patientez une minute");
-  await audit({ agent: "jarvis", action: "jarvis_appel", ok: true, payload: { par: userId } });
+  if ((count ?? 0) > LIMITE_PAR_MIN) throw new HttpError(429, "Trop de demandes : patientez une minute");
 }
 /** #4 : les identifiants proposés par le modèle sont revalidés en base (le contexte vient du navigateur). */
 async function revalider(actions: JarvisAction[]): Promise<JarvisAction[]> {
