@@ -1,7 +1,7 @@
 // Catalogue des outils attribuables aux collaborateurs IA (principe du moindre privilège).
 import { CRM_DESCRIPTIONS, CRM_TOOL_NAMES } from "../crm_tools.ts";
 
-export type ToolKind = "base" | "management" | "collab" | "web" | "crm" | "dg" | "levee";
+export type ToolKind = "base" | "management" | "collab" | "web" | "crm" | "dg" | "levee" | "connecteur";
 export type ToolMeta = { name: string; kind: ToolKind; desc: string; maxNiveau: number };
 
 /** Toujours disponibles, jamais stockés dans ai_agents.outils. */
@@ -27,6 +27,9 @@ const META: ToolMeta[] = [
   { name: "enregistrer_financeur", kind: "levee", maxNiveau: 5, desc: "Ajouter ou mettre à jour un financeur de l'annuaire (source https obligatoire)" },
   { name: "recherche_web", kind: "web", maxNiveau: 5, desc: "Recherche sur le web (annuaires, sites d'entreprises, actualités)" },
   { name: "firecrawl_scrape", kind: "web", maxNiveau: 5, desc: "Lecture vérifiée d’une page HTTPS publique avec Firecrawl (8 pages maximum par mission)" },
+  { name: "lire_echanges_prospect", kind: "connecteur", maxNiveau: 5, desc: "Lire l'historique des e-mails envoyés et des réponses d'un prospect (lecture seule, plafonnée)" },
+  { name: "enrichir_prospect", kind: "connecteur", maxNiveau: 5, desc: "Chercher les coordonnées publiques d'un prospect sur son site (candidats non vérifiés, 3 par mission)" },
+  { name: "consulter_connecteurs", kind: "connecteur", maxNiveau: 3, desc: "État, plafonds et usage des connecteurs externes" },
   ...CRM_TOOL_NAMES.map((n): ToolMeta => ({
     name: n, kind: "crm", maxNiveau: 5,
     desc: CRM_DESCRIPTIONS[n].split(/[.(]/)[0],
