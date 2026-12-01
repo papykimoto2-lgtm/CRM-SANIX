@@ -36,7 +36,7 @@ create index if not exists ai_exec_agent_created on public.ai_executive_messages
 -- 3. Transmission : mêmes règles qu'en mode API (périmètre, pas de directeur, pas de soi-même, pas de boucle).
 create or replace function public.ai_abonnement_transmettre(p_task uuid, p_vers text, p_objet text, p_contenu text) returns jsonb
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare a public.ai_agents; v public.ai_agents; v_id uuid;
+declare a public.ai_agents; v public.ai_agents; v_id bigint;
 begin
   a := public.ai_abo_agent(p_task, 'transmettre');
   perform public.ai_abo_plafond(p_task, 'abonnement_transmettre', 10);
