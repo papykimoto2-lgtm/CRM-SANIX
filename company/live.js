@@ -73,17 +73,18 @@ async function pull() {
     safe(sb.from("ai_approvals").select("id,type,motif,payload,statut,created_at,agent_id,task_id,commentaire").eq("statut", "en_attente").order("created_at", { ascending: false }).limit(20), null),
     safe(sb.from("ai_agent_communications").select("id,type,objet,contenu,created_at,de_agent_id,vers_agent_id,task_id").order("created_at", { ascending: false }).limit(120), null),
   ]);
+  const needGaps = !D.skillGapsAt || Date.now() - D.skillGapsAt > 300000;
   const [skillAssignments, skillEvaluations, skillCatalog, skillGaps] = await Promise.all([
     safe(sb.from("ai_agent_skills").select("agent_id,skill_code,ordre").order("ordre"), null),
     safe(sb.from("ai_skill_evaluations").select("id,agent_id,skill_code,resultat,score,latence_ms,cout_usd,created_at").gte("created_at", since(90)).order("created_at", { ascending: false }).limit(2000), null),
     safe(sb.from("ai_skills").select("code,nom,categorie,actif,statut_validation"), null),
-    safe(sb.rpc("ai_skill_gaps", { p_jours: 30 }), null),
+    needGaps ? safe(sb.rpc("ai_skill_gaps", { p_jours: 30 }), null) : Promise.resolve(null),   // lacunes : recalculées toutes les 5 min, pas à chaque rafraîchissement
   ]);
   if (!ag?.data || !tk?.data) throw safe.err ?? new Error("Données indisponibles");
   if (!D.depts.length) { const dp = await safe(sb.from("ai_departments").select("id,nom,couleur"), null); D.depts = dp?.data ?? []; }
   D.agents = ag.data; D.tasks = tk.data; D.actions = ac?.data ?? D.actions; D.relationRows = relationRows?.data ?? D.relationRows;
   D.skillAssignments = skillAssignments?.data ?? D.skillAssignments; D.skillEvaluations = skillEvaluations?.data ?? D.skillEvaluations; D.skillEvaluationsAvailable = Array.isArray(skillEvaluations?.data);
-  D.skillCatalog = skillCatalog?.data ?? D.skillCatalog; D.skillGaps = skillGaps?.data ?? D.skillGaps;
+  D.skillCatalog = skillCatalog?.data ?? D.skillCatalog; D.skillGaps = skillGaps?.data ?? D.skillGaps; if (needGaps) D.skillGapsAt = Date.now();
   D.pendingApprovals = approvalRows?.data ?? [];
   D.communications = communicationRows?.data ?? [];
   if (cr?.data) { D.created = {}; for (const r of cr.data) if (r.task_id) D.created[r.task_id] = (D.created[r.task_id] ?? 0) + 1; }

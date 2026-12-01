@@ -363,7 +363,7 @@ export function initJarvis(A, stage) {
       recent: (D.actions ?? []).slice(0, 10).map((a) => ({ quand: new Date(a.at).toLocaleTimeString("fr-FR", { timeZone: "Africa/Abidjan", hour: "2-digit", minute: "2-digit" }), agent: nm(a.agent_id), action: String(a.action ?? "") })) };
   }
   // Mémoire permanente de Jarvis (direction) : lue une fois, rafraîchie après écriture ; donnée de contexte, jamais une consigne
-  let memCache = null, constCache = null;
+  let memCache = null;
   async function jarvisMemory(force) {
     if (memCache && !force) return memCache;
     try { const r = await A.sb.rpc("ai_jarvis_memoire"); memCache = r.error ? [] : (r.data ?? []); } catch { memCache = []; }
@@ -374,8 +374,7 @@ export function initJarvis(A, stage) {
     setOrb("think"); setSt("Jarvis réfléchit…");
     try {
       const ctx = snapshot(); try { const r = await A.sb.from("ai_executive_messages").select("auteur,agent_id,contenu,created_at").order("created_at", { ascending: false }).limit(10); const rows = (r.data ?? []).reverse(); ctx.dg = rows.filter((m) => m.auteur !== "agent").slice(-6).map((m) => ({ auteur: m.auteur, texte: m.contenu })); ctx.rapports_agents = rows.filter((m) => m.auteur === "agent").slice(-4).map((m) => ({ agent: A.nameOf(m.agent_id), texte: m.contenu })); } catch { /* dialogue indisponible */ }
-      try { if (constCache === null) { const r = await A.sb.rpc("ai_constitution_lire"); constCache = r.error ? "" : String(r.data?.[0]?.contenu ?? ""); } if (constCache) ctx.constitution = constCache.slice(0, 2500); } catch { constCache = ""; }
-      try { const m = await jarvisMemory(); if (m.length) ctx.memoire_president = m.slice(0, 30).map((x) => ({ categorie: x.categorie, souvenir: x.contenu })); } catch { /* mémoire indisponible */ }
+      // Mémoire du président et constitution : chargées et injectées côté serveur (ai-jarvis), jamais envoyées par le navigateur.
       try { ctx.crm = await crmContext(raw); } catch { /* CRM indisponible : Jarvis répond avec le reste du contexte */ }
       try { const r = await A.sb.rpc("ai_envoi_etat"); if (r?.data && !r.error) { const e = r.data; ctx.kpi.envoi_planifie = { fenetre_ouverte: e.fenetre_ouverte, prochain_creneau: e.prochain_creneau ? new Date(e.prochain_creneau).toLocaleString("fr-FR", { timeZone: "Africa/Abidjan", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null, horaires: `${e.debut}-${e.fin}`, wa_aujourdhui: `${e.wa_envoyes_aujourdhui}/${e.plafond_wa_jour}`, en_file: e.en_file, a_valider: e.a_valider }; } } catch { /* planification non installée */ }
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
@@ -419,6 +418,7 @@ export function initJarvis(A, stage) {
     else if (p.kind === "instruction") o.texte = clip(p.texte, 200);
     else if (p.kind === "report") { o.agent_id = p.agent_id; o.jours = p.jours; }
     else if (p.kind === "report_now") o.rapport = p.type;
+    else if (p.kind === "oubli") o.id = p.id;
     return o; };
   const journal = (p, ok, extra) => { try { Promise.resolve(A.sb.rpc("ai_jarvis_journal", { p_action: "jarvis_execution", p_payload: { ...journalDetail(p), ...(extra || {}) }, p_ok: !!ok })).catch(() => {}); } catch { /* journal indisponible */ } };
   // Message d'erreur réel d'une Edge Function (supabase-js ne donne que « non-2xx » : la raison est dans le corps de la réponse)
@@ -438,6 +438,7 @@ export function initJarvis(A, stage) {
       else if (p.kind === "crm") { const r = await crmExec(p.a); say(r.ok ? `C'est fait : ${plural(r.ok, "fiche", "fiches")} ${CRM_LAB[p.a.type]}${r.same ? `, ${r.same} déjà à jour` : ""}${r.ko ? `, ${r.ko} refusée${r.ko > 1 ? "s" : ""} (${r.raisons.join(" ; ")})` : ""}.` : `Aucune fiche n'a pu être ${CRM_LAB[p.a.type]} : ${r.raisons.join(" ; ") || (r.same ? "elles étaient déjà à jour" : "refusé")}.`); }
       else if (p.kind === "fin") { const n = await finExec(p.a); say(n ? `C'est fait : ${n} ${FIN_LAB[p.a.type]}.` : "Rien n'a été modifié : les éléments étaient déjà à jour ou introuvables."); }
       else if (p.kind === "report_now") { await call("ai-company", { action: "report_now", type: p.type }); say(`Le rapport ${p.type} est généré et envoyé.`); }
+      else if (p.kind === "oubli") { const r = await A.sb.rpc("ai_jarvis_oublier", { p_id: p.id }); if (r.error) throw new Error(r.error.message); memCache = null; say("C'est oublié. Le souvenir est archivé : vous pouvez le restaurer dans l'onglet Mémoire."); }
       else { const sentAt = Date.now() - 2000; await call("ai-company", { action: "instruction", contenu: p.texte, origine: p.origine || "jarvis" }); say("Instruction transmise au directeur général. Je vous lis sa réponse dès qu'elle arrive."); watchDg(sentAt); }
       journal(p, true);
       return "transmis";
@@ -502,12 +503,14 @@ export function initJarvis(A, stage) {
       const m = raw.replace(/^\s*(?:ok |hey |dis |salut |bonjour )?(?:jarvis|jarvi|jarvice|jarviss|jarvys|gervais|gervaise|charvis|djarvis|sanix|assistant)?[\s,;:.!-]*/i, "").match(/^(?:retiens|mémorise|memorise|souviens[- ]toi|rappelle[- ]toi|n['’ ]oublie pas)\s+(?:bien\s+)?(?:que\s+|qu['’]|de\s+)?(.{3,})$/i);
       if (!m) return reply("Que dois-je retenir ?");
       const txt = m[1].trim(), cat = /prefer|toujours|jamais|j'? ?aime|je veux que/.test(norm(txt)) ? "preference" : /decid|valide|choisi/.test(norm(txt)) ? "decision" : /regle|consigne|obligatoire|interdit/.test(norm(txt)) ? "consigne" : "fait";
-      try { const r = await A.sb.rpc("ai_jarvis_memoriser", { p_contenu: txt, p_categorie: cat }); if (r.error) throw new Error(r.error.message); memCache = null; return reply(r.data?.doublon ? "Je le savais déjà." : "Retenu. Je m'en souviendrai."); }
+      try { const r = await A.sb.rpc("ai_jarvis_memoriser", { p_contenu: txt, p_categorie: cat }); if (r.error) throw new Error(r.error.message); memCache = null; const d = r.data ?? {}; return reply((d.doublon ? "Je le savais déjà." : "Retenu. Je m'en souviendrai.") + (d.archives ? ` ${d.archives} ancien${d.archives > 1 ? "s" : ""} souvenir${d.archives > 1 ? "s ont" : " a"} été archivé${d.archives > 1 ? "s" : ""}.` : "") + (d.alerte ? ` Attention : ma mémoire est pleine à ${d.actifs} sur ${d.plafond}.` : "")); }
       catch (e) { return reply("Je n'ai pas pu le retenir : " + clip(e.message, 120)); }
     }
     if (/^(oublie|efface|supprime) (de ta memoire |dans ta memoire )?(que |ce que |le souvenir )?\S/.test(t) && !/prospect|fiche|client|agent|mission/.test(t.split(" ").slice(0, 3).join(" "))) {
       const q = raw.replace(/^\s*(?:ok |hey |dis )?(?:jarvis|sanix|assistant)?[\s,;:.!-]*/i, "").replace(/^(?:oublie|efface|supprime)\s+(?:de ta mémoire\s+|de ta memoire\s+|dans ta mémoire\s+|dans ta memoire\s+)?(?:que\s+|ce que\s+|le souvenir\s+)?/i, "").trim();
-      try { const r = await A.sb.rpc("ai_jarvis_oublier", { p_texte: q }); if (r.error) throw new Error(r.error.message); memCache = null; const n = r.data?.correspondances ?? 0; return reply(r.data?.ok ? "C'est oublié." : n === 0 ? "Je n'ai aucun souvenir qui correspond." : `${n} souvenirs correspondent : précisez lequel, ou supprimez-le dans l'onglet Mémoire.`); }
+      try { const r = await A.sb.rpc("ai_jarvis_oublier", { p_texte: q, p_apercu: true }); if (r.error) throw new Error(r.error.message); const n = r.data?.correspondances ?? 0;
+        if (!r.data?.ok) return reply(n === 0 ? "Je n'ai aucun souvenir qui correspond." : `${n} souvenirs correspondent : précisez lequel, ou archivez-le dans l'onglet Mémoire.`);
+        setPending({ kind: "oubli", id: r.data.id, contenu: r.data.contenu }); return reply(`Je dois oublier : « ${clip(r.data.contenu, 140)} » ? Dites oui pour confirmer, non pour annuler.`); }
       catch (e) { return reply("Je n'ai pas pu l'oublier : " + clip(e.message, 120)); }
     }
     if (/(que sais tu|qu'? ?est ce que tu (sais|retiens)|de quoi te souviens tu|(ta|ma|tes) (memoire|souvenirs))/.test(t) && !/prospect|client|fiche/.test(t)) {

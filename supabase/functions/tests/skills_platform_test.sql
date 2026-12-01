@@ -74,6 +74,22 @@ begin
     if not exists (select 1 from public.ai_skills where code = 'test_v7_relance_douce' and jsonb_array_length(conditions_usage) = 2 and jsonb_array_length(tests_acceptation) = 1) then
       raise exception 'V7 : conditions d''utilisation et tests doivent être copiés dans la compétence publiée';
     end if;
+    -- Lecture directe de ai_skill_evaluations : direction oui, commercial non (politique RLS).
+    declare v_com uuid := gen_random_uuid(); v_vus int;
+    begin
+      insert into auth.users(id) values (v_com);
+      insert into public.ai_operators(user_id, nom, role) values (v_com, 'Commercial test V7', 'commercial');
+      perform set_config('request.jwt.claim.sub', v_op::text, true);
+      set local role authenticated;
+      select count(*) into v_vus from public.ai_skill_evaluations;
+      reset role;
+      if v_vus < 5 then raise exception 'V7 : la direction doit lire les évaluations, % vues', v_vus; end if;
+      perform set_config('request.jwt.claim.sub', v_com::text, true);
+      set local role authenticated;
+      select count(*) into v_vus from public.ai_skill_evaluations;
+      reset role;
+      if v_vus <> 0 then raise exception 'V7 : un commercial ne doit voir aucune évaluation, % vues', v_vus; end if;
+    end;
   end;
 
   -- Sans rôle direction ni service : refus.

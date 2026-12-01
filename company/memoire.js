@@ -3,10 +3,11 @@ import { $, esc, html, toast, ago } from "./ui.js";
 import { q, S } from "./state.js";
 
 const CAT = { preference: "Préférence", decision: "Décision", consigne: "Consigne", fait: "Fait" };
-let rows = [], centre = null, comp = [], liste = [], flt = { agent: "", statut: "" };
+let rows = [], arch = [], centre = null, comp = [], liste = [], flt = { agent: "", statut: "" };
 
 async function load() {
   rows = (await q(S.sb.rpc("ai_jarvis_memoire"))) ?? [];
+  arch = (await q(S.sb.rpc("ai_jarvis_archives")).catch(() => [])) ?? [];
   centre = await q(S.sb.rpc("ai_memoire_centre")).catch(() => null);
   const a = { p_n: 60 }; if (flt.agent === "partage") a.p_partage = true; else if (flt.agent) a.p_agent = flt.agent; if (flt.statut) a.p_statut = flt.statut;
   comp = centre ? ((await q(S.sb.rpc("ai_competences_mesurees")).catch(() => [])) ?? []) : [];
@@ -29,10 +30,11 @@ function draw(main) {
     <form id="mem-form" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end"><label class="f" style="flex:1;min-width:220px">Nouveau souvenir<input id="mem-txt" maxlength="500" required placeholder="Ex. : je préfère les relances le matin"></label>
       <label class="f">Type<select id="mem-cat">${Object.entries(CAT).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label><button class="btn pri" type="submit">Mémoriser</button></form>
     <div class="card" style="margin-top:12px" id="mem-list">${rows.length ? rows.map((r) => html`<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line,#2a3140)" data-id="${r.id}">
-      <span class="pill">${CAT[r.categorie] ?? r.categorie}</span><span style="flex:1">${r.contenu}</span><span class="small muted">${ago(r.created_at)}</span>
+      <span class="pill">${CAT[r.categorie] ?? r.categorie}</span><span style="flex:1">${r.contenu}</span><span class="small muted">${ago(r.created_at)}</span>${Date.now() - new Date(r.revalide_at ?? r.created_at) > 90 * 864e5 ? html`<button class="btn sm" type="button" data-mem="reval" title="Plus de 90 jours : toujours vrai ? Revalider">↻ à revalider</button>` : ""}
       <button class="btn sm" type="button" data-mem="pin" aria-pressed="${r.epingle}" title="Épingler (jamais effacé automatiquement)">${r.epingle ? "📌" : "📍"}</button>
-      <button class="btn sm bad" type="button" data-mem="del" title="Oublier">✕</button></div>`) : html`<p class="muted small">Aucun souvenir pour l'instant.</p>`}</div>
-    <p class="small muted" style="margin-top:8px">${rows.length}/100 souvenirs. Les plus anciens non épinglés sont retirés au-delà.</p></section>`.s;
+      <button class="btn sm bad" type="button" data-mem="del" title="Archiver (restaurable)">✕</button></div>`) : html`<p class="muted small">Aucun souvenir pour l'instant.</p>`}</div>
+    <p class="small muted" style="margin-top:8px">${rows.length}/100 souvenirs${rows.length >= 90 ? " — presque plein" : ""}. Les plus anciens non épinglés sont archivés au-delà, jamais perdus.</p>
+    ${arch.length ? html`<details class="card" style="margin-top:8px"><summary>Archives (${arch.length})</summary>${arch.map((r) => html`<div class="row" style="display:flex;gap:8px;align-items:center;padding:6px 0" data-id="${r.id}"><span style="flex:1">${r.contenu}</span><span class="small muted">${r.archive_motif ?? ""}</span><button class="btn sm" type="button" data-mem="restore">Restaurer</button></div>`)}</details>` : ""}</section>`.s;
   const refresh = async () => { await load(); draw(main); };
   if ($("#mc-agent")) {
     $("#mc-agent").onchange = (e) => { flt.agent = e.target.value; refresh().catch((err) => toast(err.message, "bad")); };
@@ -53,11 +55,13 @@ function draw(main) {
     try { await q(S.sb.rpc("ai_jarvis_memoriser", { p_contenu: $("#mem-txt").value, p_categorie: $("#mem-cat").value })); toast("Mémorisé", "ok"); await load(); draw(main); }
     catch (err) { toast(err.message, "bad"); }
   };
-  $("#mem-list").onclick = async (e) => {
+  main.querySelector("#mem-list").parentElement.onclick = async (e) => {
     const b = e.target.closest("[data-mem]"); if (!b) return;
     const id = Number(b.closest("[data-id]").dataset.id);
     try {
-      if (b.dataset.mem === "del") { if (!confirm("Oublier ce souvenir ?")) return; await q(S.sb.rpc("ai_jarvis_oublier", { p_id: id })); }
+      if (b.dataset.mem === "reval") await q(S.sb.rpc("ai_jarvis_revalider", { p_id: id }));
+      else if (b.dataset.mem === "restore") await q(S.sb.rpc("ai_jarvis_restaurer", { p_id: id }));
+      else if (b.dataset.mem === "del") { if (!confirm("Archiver ce souvenir ? Il restera restaurable.")) return; await q(S.sb.rpc("ai_jarvis_oublier", { p_id: id })); }
       else await q(S.sb.rpc("ai_jarvis_epingler", { p_id: id, p_on: b.getAttribute("aria-pressed") !== "true" }));
       await load(); draw(main);
     } catch (err) { toast(err.message, "bad"); }

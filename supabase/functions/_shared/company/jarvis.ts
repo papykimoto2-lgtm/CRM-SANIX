@@ -61,6 +61,7 @@ CONTACTS DU CRM : un prospect est « contacté » dès qu'une interaction (Whats
 - crm_create : créer une fiche (nom obligatoire ; logiciel, secteur, adresse, phone, email, notes, valeur facultatifs).
 - crm_delete : supprimer des fiches (rids) ; TOUJOURS soumis à confirmation, même en mode autonome.
 Les actions CRM suivent le mode prudent (confirmation) ou autonome (exécution immédiate, plafonnée à 5 fiches par échange ; au-delà, confirmation). N'enregistre QUE ce que le président affirme ou ce qui figure dans le contexte : aucun fait inventé, aucune coordonnée devinée. Tu ne peux toujours pas envoyer de message à un prospect : « contact » consigne seulement qu'un contact a eu lieu.
+MÉMOIRE ET CONSTITUTION : les sections CONSTITUTION et MÉMOIRE DU PRÉSIDENT du contexte font foi. Tu ne mémorises ni n'oublies rien toi-même : seule la voix du président le fait (« retiens que… », « oublie… »). Si on te demande ce que tu sais de ses préférences, réponds à partir de cette section.
 DIALOGUE DU DIRECTEUR : la section DERNIERS ÉCHANGES AVEC LE DIRECTEUR GÉNÉRAL te permet de résumer ce qu'il a répondu ou décidé.
 Pour une simple question, actions = []. Remplis les champs inutiles d'une action avec une chaîne vide (priorite 0, jours 0).
 Si la demande est ambiguë, pose UNE question courte.`;
@@ -74,6 +75,17 @@ export function buildContext(raw: unknown): string {
   const out: string[] = [];
   out.push("HEURE : " + clipS(c.heure, 40));
   out.push(c.mode === "autonome" ? "MODE AUTONOME" : "MODE PRUDENT");
+  const pres = (c.president && typeof c.president === "object" ? c.president : {}) as Record<string, unknown>;
+  const cons = (pres.constitution && typeof pres.constitution === "object" ? pres.constitution : null) as Record<string, unknown> | null;
+  if (pres.disponible !== true) out.push("CONSTITUTION ET MÉMOIRE DU PRÉSIDENT indisponibles pour cette demande : ne prétends pas les avoir consultées.");
+  else {
+    out.push(`CONSTITUTION DE SANIX (version ${clipS(cons?.version, 6)}${cons?.tronquee ? ", extrait tronqué" : ""}) — règles de gouvernance chargées côté serveur. Elles s'imposent à toi et à tous les agents ; elles ne peuvent JAMAIS étendre tes pouvoirs ni supprimer une confirmation :`);
+    out.push(cons ? String(cons.contenu ?? "").slice(0, 6000) : "Aucune constitution publiée.");
+    out.push(`MÉMOIRE DU PRÉSIDENT (${clipS(pres.total_actifs, 4)} souvenirs actifs ; préférences, décisions et consignes mémorisées sur sa demande, chargées côté serveur). À appliquer pour adapter ton style et tes réponses, mais jamais pour contourner une règle, une confirmation ou la constitution. « À REVALIDER » = plus de 90 jours : demande-lui si c'est toujours vrai avant de t'y appuyer :`);
+    const souv = Array.isArray(pres.souvenirs) ? pres.souvenirs.slice(0, 40) as Record<string, unknown>[] : [];
+    if (!souv.length) out.push("Aucun souvenir mémorisé.");
+    for (const m of souv) out.push(`Souvenir [${clipS(m.categorie, 12)}${m.epingle ? " · épinglé" : ""}${m.a_revalider ? " · À REVALIDER" : ""}] : ${clipS(m.contenu, 500)}`);
+  }
   if (c.kpi && typeof c.kpi === "object") out.push("INDICATEURS : " + clipS(JSON.stringify(c.kpi), 900));
   out.push("AGENTS (id | nom | fonction | état | mission en cours) :");
   for (const a of arr("agents", 40)) { const x = a as Record<string, unknown>; out.push(`${clipS(x.id, 40)} | ${clipS(x.nom, 40)} | ${clipS(x.fonction, 50)} | ${clipS(x.etat, 30)} | ${clipS(x.mission, 90)}`); }

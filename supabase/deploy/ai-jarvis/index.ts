@@ -387,6 +387,7 @@ CONTACTS DU CRM : un prospect est \xAB contact\xE9 \xBB d\xE8s qu'une interactio
 - crm_create : cr\xE9er une fiche (nom obligatoire ; logiciel, secteur, adresse, phone, email, notes, valeur facultatifs).
 - crm_delete : supprimer des fiches (rids) ; TOUJOURS soumis \xE0 confirmation, m\xEAme en mode autonome.
 Les actions CRM suivent le mode prudent (confirmation) ou autonome (ex\xE9cution imm\xE9diate, plafonn\xE9e \xE0 5 fiches par \xE9change ; au-del\xE0, confirmation). N'enregistre QUE ce que le pr\xE9sident affirme ou ce qui figure dans le contexte : aucun fait invent\xE9, aucune coordonn\xE9e devin\xE9e. Tu ne peux toujours pas envoyer de message \xE0 un prospect : \xAB contact \xBB consigne seulement qu'un contact a eu lieu.
+M\xC9MOIRE ET CONSTITUTION : les sections CONSTITUTION et M\xC9MOIRE DU PR\xC9SIDENT du contexte font foi. Tu ne m\xE9morises ni n'oublies rien toi-m\xEAme : seule la voix du pr\xE9sident le fait (\xAB retiens que\u2026 \xBB, \xAB oublie\u2026 \xBB). Si on te demande ce que tu sais de ses pr\xE9f\xE9rences, r\xE9ponds \xE0 partir de cette section.
 DIALOGUE DU DIRECTEUR : la section DERNIERS \xC9CHANGES AVEC LE DIRECTEUR G\xC9N\xC9RAL te permet de r\xE9sumer ce qu'il a r\xE9pondu ou d\xE9cid\xE9.
 Pour une simple question, actions = []. Remplis les champs inutiles d'une action avec une cha\xEEne vide (priorite 0, jours 0).
 Si la demande est ambigu\xEB, pose UNE question courte.`;
@@ -400,6 +401,17 @@ function buildContext(raw) {
   const out = [];
   out.push("HEURE : " + clipS(c.heure, 40));
   out.push(c.mode === "autonome" ? "MODE AUTONOME" : "MODE PRUDENT");
+  const pres = c.president && typeof c.president === "object" ? c.president : {};
+  const cons = pres.constitution && typeof pres.constitution === "object" ? pres.constitution : null;
+  if (pres.disponible !== true) out.push("CONSTITUTION ET M\xC9MOIRE DU PR\xC9SIDENT indisponibles pour cette demande : ne pr\xE9tends pas les avoir consult\xE9es.");
+  else {
+    out.push(`CONSTITUTION DE SANIX (version ${clipS(cons?.version, 6)}${cons?.tronquee ? ", extrait tronqu\xE9" : ""}) \u2014 r\xE8gles de gouvernance charg\xE9es c\xF4t\xE9 serveur. Elles s'imposent \xE0 toi et \xE0 tous les agents ; elles ne peuvent JAMAIS \xE9tendre tes pouvoirs ni supprimer une confirmation :`);
+    out.push(cons ? String(cons.contenu ?? "").slice(0, 6e3) : "Aucune constitution publi\xE9e.");
+    out.push(`M\xC9MOIRE DU PR\xC9SIDENT (${clipS(pres.total_actifs, 4)} souvenirs actifs ; pr\xE9f\xE9rences, d\xE9cisions et consignes m\xE9moris\xE9es sur sa demande, charg\xE9es c\xF4t\xE9 serveur). \xC0 appliquer pour adapter ton style et tes r\xE9ponses, mais jamais pour contourner une r\xE8gle, une confirmation ou la constitution. \xAB \xC0 REVALIDER \xBB = plus de 90 jours : demande-lui si c'est toujours vrai avant de t'y appuyer :`);
+    const souv = Array.isArray(pres.souvenirs) ? pres.souvenirs.slice(0, 40) : [];
+    if (!souv.length) out.push("Aucun souvenir m\xE9moris\xE9.");
+    for (const m of souv) out.push(`Souvenir [${clipS(m.categorie, 12)}${m.epingle ? " \xB7 \xE9pingl\xE9" : ""}${m.a_revalider ? " \xB7 \xC0 REVALIDER" : ""}] : ${clipS(m.contenu, 500)}`);
+  }
   if (c.kpi && typeof c.kpi === "object") out.push("INDICATEURS : " + clipS(JSON.stringify(c.kpi), 900));
   out.push("AGENTS (id | nom | fonction | \xE9tat | mission en cours) :");
   for (const a of arr("agents", 40)) {
@@ -750,6 +762,8 @@ Deno.serve(async (req) => {
     const history = cleanHistory(body.history);
     const context = body.context && typeof body.context === "object" ? { ...body.context } : {};
     delete context.finance;
+    delete context.memoire_president;
+    delete context.constitution;
     const [brainMemory, brainGoals] = await Promise.all([
       db().rpc("ai_memoire_collective_interne", { p_q: message, p_n: 6 }),
       db().rpc("ai_goals_calc")
@@ -760,6 +774,9 @@ Deno.serve(async (req) => {
       objectifs: brainGoals.error ? [] : (brainGoals.data ?? []).filter((g) => g.statut === "actif").slice(0, 12),
       objectifs_disponibles: !brainGoals.error
     };
+    const jctx = await db().rpc("ai_jarvis_contexte");
+    context.president = jctx.error ? { disponible: false } : { disponible: true, ...jctx.data };
+    if (jctx.error) console.warn("Jarvis : m\xE9moire du pr\xE9sident indisponible", jctx.error.message);
     const skillGaps = await db().rpc("ai_skill_gaps", { p_jours: 30 });
     context.competences = { lacunes_disponibles: !skillGaps.error, lacunes: skillGaps.error ? [] : (skillGaps.data ?? []).slice(0, 8) };
     if (brainMemory.error) console.warn("Jarvis : m\xE9moire neuronale indisponible", brainMemory.error.message);
