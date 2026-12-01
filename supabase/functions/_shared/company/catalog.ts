@@ -17,6 +17,7 @@ const META: ToolMeta[] = [
   { name: "consulter_performance", kind: "management", maxNiveau: 4, desc: "Statistiques de performance de l'équipe" },
   { name: "consulter_indicateurs", kind: "management", maxNiveau: 3, desc: "Indicateurs de l'entreprise (activité, commercial, finances)" },
   { name: "convoquer_reunion", kind: "management", maxNiveau: 3, desc: "Réunion de travail avec procès-verbal et plan d'action" },
+  { name: "consulter_competences", kind: "management", maxNiveau: 3, desc: "Consulter les compétences : besoin → agents, portefeuille et maîtrise d'un agent, lacunes détectées" },
   { name: "proposer_competence", kind: "management", maxNiveau: 4, desc: "Proposer une nouvelle compétence à la direction (jamais publiée sans décision humaine)" },
   { name: "demander_ressources", kind: "management", maxNiveau: 3, desc: "Demander plus de budget ou de capacité au président" },
   { name: "repondre_president", kind: "dg", maxNiveau: 1, desc: "Répondre au président dans le bureau exécutif" },

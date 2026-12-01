@@ -3034,6 +3034,7 @@ var META = [
   { name: "consulter_performance", kind: "management", maxNiveau: 4, desc: "Statistiques de performance de l'\xE9quipe" },
   { name: "consulter_indicateurs", kind: "management", maxNiveau: 3, desc: "Indicateurs de l'entreprise (activit\xE9, commercial, finances)" },
   { name: "convoquer_reunion", kind: "management", maxNiveau: 3, desc: "R\xE9union de travail avec proc\xE8s-verbal et plan d'action" },
+  { name: "consulter_competences", kind: "management", maxNiveau: 3, desc: "Consulter les comp\xE9tences : besoin \u2192 agents, portefeuille et ma\xEEtrise d'un agent, lacunes d\xE9tect\xE9es" },
   { name: "proposer_competence", kind: "management", maxNiveau: 4, desc: "Proposer une nouvelle comp\xE9tence \xE0 la direction (jamais publi\xE9e sans d\xE9cision humaine)" },
   { name: "demander_ressources", kind: "management", maxNiveau: 3, desc: "Demander plus de budget ou de capacit\xE9 au pr\xE9sident" },
   { name: "repondre_president", kind: "dg", maxNiveau: 1, desc: "R\xE9pondre au pr\xE9sident dans le bureau ex\xE9cutif" },
@@ -3324,6 +3325,7 @@ function activityFor(tool, input) {
     case "consulter_levee_de_fonds":
     case "consulter_indicateurs":
     case "consulter_performance":
+    case "consulter_competences":
       return "analyse_donnees";
     case "send_message":
       return input?.canal === "email" ? "redaction_email" : "conversation_whatsapp";
@@ -3490,6 +3492,10 @@ function companySchemas(departmentIds) {
       cas_usage: arr("Cas d'usage"),
       tests: arr("Tests d'acceptation propos\xE9s")
     }, ["code", "nom", "description", "contenu", "categorie", "motif"]),
+    consulter_competences: T("consulter_competences", "Comp\xE9tences de l'\xE9quipe : avec besoin (texte) \u2192 comp\xE9tences pertinentes et agents qui les ma\xEEtrisent (pour constituer une \xE9quipe) ; avec agent_code \u2192 portefeuille et ma\xEEtrise mesur\xE9e ; sans argument \u2192 lacunes d\xE9tect\xE9es. Lecture seule.", {
+      besoin: str("Besoin ou mission \xE0 staffer (texte libre)"),
+      agent_code: str("Code d'un agent dont on veut le portefeuille de comp\xE9tences")
+    }),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'\xE0 la fin de tes sous-missions ou de ta r\xE9union ; tu seras relanc\xE9 avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail termin\xE9 d'un subordonn\xE9. La note alimente les comp\xE9tences explicitement li\xE9es \xE0 la mission, avec les preuves disponibles.", {
       task_id: str(),
@@ -3542,6 +3548,15 @@ function mustFind(ctx, code, champ = "agent_code") {
 }
 function mustCommand(ctx, target2) {
   if (!ctx.org.commands(ctx.agent, target2)) throw new Error(`Autorit\xE9 insuffisante : ${target2.nom} n'est pas ton subordonn\xE9`);
+}
+async function resolveSkillCodes(agentId, explicit, texte) {
+  if (list(explicit, 10, 100).length) return { codes: explicit, auto: false };
+  const { data, error } = await db().rpc("ai_skills_suggest", { p_text: clip(texte, 500), p_agent: agentId, p_n: 3, p_only_assigned: true, p_min: 0.2 });
+  if (error) {
+    console.warn("Suggestion de comp\xE9tences indisponible :", error.message);
+    return { codes: [], auto: true };
+  }
+  return { codes: (data ?? []).map((r) => r.skill_code), auto: true };
 }
 async function validateTaskSkills(agentId, raw) {
   const codes = [...new Set(list(raw, 10, 100).map((x) => x.trim()))];
@@ -3760,7 +3775,8 @@ var IMPL = {
     const { data: chain } = await db().rpc("ai_task_chain_agents", { p_task: ctx.task.id });
     const ids = new Set((chain ?? []).map((x) => typeof x === "string" ? x : String(x.ai_task_chain_agents ?? Object.values(x)[0])));
     if (ids.has(target2.id)) throw new Error(`Boucle \xE9vit\xE9e : ${target2.nom} est d\xE9j\xE0 intervenu dans cette cha\xEEne de traitement`);
-    await validateTaskSkills(target2.id, i.skill_codes);
+    const sk = await resolveSkillCodes(target2.id, i.skill_codes, `${i.titre ?? ""} ${i.instructions ?? ""}`);
+    await validateTaskSkills(target2.id, sk.codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       parent_id: ctx.task.id,
       agent_id: target2.id,
@@ -3773,10 +3789,12 @@ var IMPL = {
     }).select("id").single();
     if (error) throw new Error(error.code === "23505" ? "Une mission identique est d\xE9j\xE0 ouverte pour cet agent : ne la recr\xE9e pas" : error.message);
     try {
-      await attachTaskSkills(t.id, target2.id, i.skill_codes, ctx.agent.code);
+      await attachTaskSkills(t.id, target2.id, sk.codes, sk.auto ? "auto:" + ctx.agent.code : ctx.agent.code);
     } catch (e) {
-      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
-      throw e;
+      if (!sk.auto) {
+        await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+        throw e;
+      }
     }
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id,
@@ -3971,7 +3989,8 @@ var IMPL = {
       }
       produit = pr.id;
     }
-    await validateTaskSkills(target2.id, i.skill_codes);
+    const sk = await resolveSkillCodes(target2.id, i.skill_codes, `${i.titre ?? ""} ${i.description ?? ""}`);
+    await validateTaskSkills(target2.id, sk.codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       produit,
       resultat_attendu: typeof i.resultat_attendu === "string" && i.resultat_attendu.trim() ? clip(i.resultat_attendu.trim(), 1e3) : null,
@@ -3991,10 +4010,12 @@ var IMPL = {
     if (actualError || !actualTask?.agent_id) throw new Error(actualError?.message ?? "Agent r\xE9ellement affect\xE9 introuvable");
     const actualAgent = ctx.org.byId(actualTask.agent_id);
     try {
-      await attachTaskSkills(t.id, actualTask.agent_id, i.skill_codes, ctx.agent.code);
+      await attachTaskSkills(t.id, actualTask.agent_id, sk.codes, sk.auto ? "auto:" + ctx.agent.code : ctx.agent.code);
     } catch (e) {
-      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
-      throw e;
+      if (!sk.auto) {
+        await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
+        throw e;
+      }
     }
     if (deps.length) {
       const { error: e2 } = await db().from("ai_task_dependencies").insert(deps.map((d) => ({ task_id: t.id, depend_de: d })));
@@ -4022,6 +4043,64 @@ var IMPL = {
     });
     if (error) throw new Error(error.message);
     return { ok: true, proposition_id: data, consigne: "Proposition soumise \xE0 la direction ; elle n'est active qu'apr\xE8s d\xE9cision humaine." };
+  },
+  async consulter_competences(ctx, i) {
+    const besoin = typeof i.besoin === "string" ? i.besoin.trim() : "";
+    const code = typeof i.agent_code === "string" ? i.agent_code.trim() : "";
+    const nomAgent = (id) => id ? ctx.org.byId(id)?.nom ?? "?" : null;
+    if (besoin) {
+      const { data: data2, error: error2 } = await db().rpc("ai_skills_suggest", { p_text: clip(besoin, 500), p_agent: null, p_n: 6, p_only_assigned: false, p_min: 0.15 });
+      if (error2) throw new Error(error2.message);
+      const codes = (data2 ?? []).map((r) => r.skill_code);
+      const { data: holders } = codes.length ? await db().from("ai_agent_skills").select("agent_id, skill_code").in("skill_code", codes) : { data: [] };
+      return {
+        competences: (data2 ?? []).map((r) => ({
+          code: r.skill_code,
+          nom: r.nom,
+          famille: r.categorie,
+          pertinence: Math.round(r.score * 100) / 100,
+          agents: (holders ?? []).filter((h) => h.skill_code === r.skill_code).map((h) => nomAgent(h.agent_id)).filter(Boolean).slice(0, 12)
+        })),
+        consigne: "Constitue l'\xE9quipe avec les agents qui poss\xE8dent les comp\xE9tences pertinentes ; une comp\xE9tence sans agent est une lacune \xE0 signaler, pas \xE0 inventer."
+      };
+    }
+    if (code) {
+      const a = ctx.org.byCode(code);
+      if (!a) throw new Error(`agent_code : agent \xAB ${clip(code, 60)} \xBB introuvable`);
+      const [{ data: own }, { data: stats }] = await Promise.all([
+        db().from("ai_agent_skills").select("skill_code, ai_skills!inner(nom, categorie, actif, statut_validation)").eq("agent_id", a.id).order("ordre"),
+        db().rpc("ai_skill_stats", { p_jours: 90 })
+      ]);
+      const mine = (stats ?? []).filter((x) => x.agent_id === a.id);
+      return {
+        agent: a.nom,
+        competences: (own ?? []).slice(0, 40).map((x) => {
+          const m = mine.find((y) => y.skill_code === x.skill_code);
+          return {
+            code: x.skill_code,
+            nom: x.ai_skills.nom,
+            famille: x.ai_skills.categorie,
+            validee: x.ai_skills.actif && x.ai_skills.statut_validation === "validee",
+            maitrise: m?.niveau ?? "non_evalue",
+            evaluations: m?.evaluations ?? 0,
+            score_moyen: m?.score_moyen ?? null,
+            taux_reussite: m?.taux_reussite ?? null
+          };
+        })
+      };
+    }
+    const { data, error } = await db().rpc("ai_skill_gaps", { p_jours: 30 });
+    if (error) throw new Error(error.message);
+    return {
+      lacunes: (data ?? []).slice(0, 25).map((r) => ({
+        type: r.kind === "non_affectee" ? "comp\xE9tence pertinente non affect\xE9e \xE0 l'agent" : "mission sans comp\xE9tence pertinente (comp\xE9tence \xE0 proposer)",
+        competence: r.skill_code,
+        agent: nomAgent(r.agent_id),
+        missions: r.missions,
+        exemple: clip(r.exemple, 100)
+      })),
+      consigne: "Une lacune se traite par affectation (admin) ou par proposer_competence : jamais par une comp\xE9tence non valid\xE9e."
+    };
   },
   async attendre_sous_taches(ctx) {
     const open = await openChildren(ctx.task.id);

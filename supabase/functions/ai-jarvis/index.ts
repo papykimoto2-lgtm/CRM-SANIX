@@ -163,6 +163,8 @@ Deno.serve(async (req) => {
       objectifs: brainGoals.error ? [] : (brainGoals.data ?? []).filter((g: { statut: string }) => g.statut === "actif").slice(0, 12),
       objectifs_disponibles: !brainGoals.error,
     };
+    const skillGaps = await db().rpc("ai_skill_gaps", { p_jours: 30 });
+    context.competences = { lacunes_disponibles: !skillGaps.error, lacunes: skillGaps.error ? [] : (skillGaps.data ?? []).slice(0, 8) };
     if (brainMemory.error) console.warn("Jarvis : mémoire neuronale indisponible", brainMemory.error.message);
     if (brainGoals.error) console.warn("Jarvis : Goal Engine indisponible", brainGoals.error.message);
     if (asksFinance(message)) {

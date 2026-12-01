@@ -15,7 +15,7 @@ export function initSkillsPanel(sb) {
       sb.from("ai_skills").select("*").order("nom"),
       sb.from("ai_agents").select("id,code,nom,etat").neq("etat","archive"),
       sb.from("ai_agent_skills").select("agent_id,skill_code,ordre").order("ordre"),
-      sb.from("ai_skill_evaluations").select("skill_code,agent_id,resultat,score,created_at").gte("created_at", new Date(Date.now()-90*864e5).toISOString()).order("created_at", { ascending: false }).limit(2000)
+      sb.from("ai_skill_evaluations").select("skill_code,agent_id,resultat,score,latence_ms,cout_usd,created_at").gte("created_at", new Date(Date.now()-90*864e5).toISOString()).order("created_at", { ascending: false }).limit(2000)
     ]);
     if (s.error || a.error || k.error) {
       list.innerHTML = '<p class="sk-empty">Catalogue indisponible. Vérifiez les droits de lecture de la direction.</p>';
@@ -51,9 +51,13 @@ export function initSkillsPanel(sb) {
     const scored = evaluations.filter(x=>x.skill_code===s.code && Number.isFinite(Number(x.score)));
     const mean = scored.length ? Math.round(scored.reduce((sum,x)=>sum+Number(x.score),0)/scored.length) : null;
     const success = evaluations.filter(x=>x.skill_code===s.code && x.resultat==="reussi").length;
+    const own = evaluations.filter(x=>x.skill_code===s.code && x.resultat!=="non_applicable");
+    const avg = (k) => { const v = own.map(x=>Number(x[k])).filter(Number.isFinite); return v.length ? v.reduce((t,x)=>t+x,0)/v.length : null; };
+    const lat = avg("latence_ms"), cost = avg("cout_usd");
+    const perf = (own.length ? ' · réussite '+Math.round(100*success/own.length)+' %' : '') + (lat!==null ? ' · '+(lat/1000).toFixed(1)+' s' : '') + (cost!==null ? ' · '+cost.toFixed(3)+' $/éval.' : '');
     const jsonList = (v) => Array.isArray(v) && v.length ? '<ul>'+v.map(x=>'<li>'+esc(typeof x==="string"?x:(x.nom || JSON.stringify(x)))+'</li>').join("")+'</ul>' : '<p class="sk-muted">Non renseigné dans cette fiche.</p>';
     detail.innerHTML = '<div class="sk-detail-head"><div><span class="sk-kicker">'+esc(LABELS[s.categorie] || "Transversal")+' · '+esc(s.niveau || "intermediaire")+'</span><h3>'+esc(s.nom)+'</h3><p>'+esc(s.description)+'</p></div><span class="sk-version">v'+esc(s.version || 1)+'</span></div>'+
-      '<div class="sk-evaluation"><b>ÉVALUATION RÉELLE · 90 DERNIERS JOURS</b><span>'+(scored.length ? mean+'/100 · '+scored.length+' évaluation(s) · '+success+' réussite(s)' : (evaluationAvailable ? 'Aucune évaluation enregistrée' : 'Mesures protégées · accès direction requis'))+'</span></div>'+
+      '<div class="sk-evaluation"><b>ÉVALUATION RÉELLE · 90 DERNIERS JOURS</b><span>'+(scored.length ? mean+'/100 · '+scored.length+' évaluation(s) · '+success+' réussite(s)'+perf : (evaluationAvailable ? 'Aucune évaluation enregistrée' : 'Mesures protégées · accès direction requis'))+'</span></div>'+
       '<div class="sk-method"><b>MÉTHODE OPÉRATIONNELLE</b><p>'+esc(s.contenu || "Aucune méthode renseignée.").replace(/\n/g,"<br>")+'</p></div>'+
       '<div class="sk-detail-grid"><section><b>ENTRÉES</b>'+jsonList(s.entrees)+'</section><section><b>RÉSULTATS</b>'+jsonList(s.sorties)+'</section><section><b>CRITÈRES QUALITÉ</b>'+jsonList(s.criteres_qualite)+'</section><section><b>TESTS</b>'+jsonList(s.tests_acceptation)+'</section></div>'+
       '<section class="sk-agents"><b>AGENTS DOTÉS DE CETTE COMPÉTENCE · '+assigned.length+'</b><div>'+(assigned.length?assigned.map(a=>'<span>'+esc(a.nom)+' <small>'+esc(a.code)+'</small></span>').join(""):'<p class="sk-muted">Aucun agent affecté.</p>')+'</div></section>';

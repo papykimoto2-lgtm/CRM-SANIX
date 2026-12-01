@@ -113,6 +113,9 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
       motif: str("Lacune constatée et justification (10-1000 caractères)"),
       cas_usage: arr("Cas d'usage"), tests: arr("Tests d'acceptation proposés"),
     }, ["code", "nom", "description", "contenu", "categorie", "motif"]),
+    consulter_competences: T("consulter_competences", "Compétences de l'équipe : avec besoin (texte) → compétences pertinentes et agents qui les maîtrisent (pour constituer une équipe) ; avec agent_code → portefeuille et maîtrise mesurée ; sans argument → lacunes détectées. Lecture seule.", {
+      besoin: str("Besoin ou mission à staffer (texte libre)"), agent_code: str("Code d'un agent dont on veut le portefeuille de compétences"),
+    }),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'à la fin de tes sous-missions ou de ta réunion ; tu seras relancé avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail terminé d'un subordonné. La note alimente les compétences explicitement liées à la mission, avec les preuves disponibles.", {
       task_id: str(), note: int("0-100"), commentaire: str(),
@@ -160,6 +163,13 @@ function mustCommand(ctx: CoCtx, target: AgentRow): void {
   if (!ctx.org.commands(ctx.agent, target)) throw new Error(`Autorité insuffisante : ${target.nom} n'est pas ton subordonné`);
 }
 
+/** Affectation intelligente : sans choix explicite, retient les compétences déjà affectées à l'agent les plus pertinentes pour la mission. */
+async function resolveSkillCodes(agentId: string, explicit: unknown, texte: string): Promise<{ codes: unknown; auto: boolean }> {
+  if (list(explicit, 10, 100).length) return { codes: explicit, auto: false };
+  const { data, error } = await db().rpc("ai_skills_suggest", { p_text: clip(texte, 500), p_agent: agentId, p_n: 3, p_only_assigned: true, p_min: 0.2 });
+  if (error) { console.warn("Suggestion de compétences indisponible :", error.message); return { codes: [], auto: true }; }
+  return { codes: (data ?? []).map((r: { skill_code: string }) => r.skill_code), auto: true };
+}
 /** Valide (sans écrire) les compétences demandées : à appeler AVANT de créer la mission, pour ne jamais créer puis annuler. */
 async function validateTaskSkills(agentId: string, raw: unknown): Promise<string[]> {
   const codes = [...new Set(list(raw, 10, 100).map((x) => x.trim()))];
@@ -349,7 +359,8 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     const { data: chain } = await db().rpc("ai_task_chain_agents", { p_task: ctx.task.id });
     const ids = new Set<string>((chain ?? []).map((x: unknown) => typeof x === "string" ? x : String((x as Record<string, string>).ai_task_chain_agents ?? Object.values(x as object)[0])));
     if (ids.has(target.id)) throw new Error(`Boucle évitée : ${target.nom} est déjà intervenu dans cette chaîne de traitement`);
-    await validateTaskSkills(target.id, i.skill_codes);
+    const sk = await resolveSkillCodes(target.id, i.skill_codes, `${i.titre ?? ""} ${i.instructions ?? ""}`);
+    await validateTaskSkills(target.id, sk.codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       parent_id: ctx.task.id, agent_id: target.id, donneur_agent_id: ctx.agent.id, type: "tache",
       titre: txt(i.titre, 200, "titre", 3), description: txt(i.instructions, 8000, "instructions", 3),
@@ -357,10 +368,9 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     }).select("id").single();
     if (error) throw new Error(error.code === "23505" ? "Une mission identique est déjà ouverte pour cet agent : ne la recrée pas" : error.message);
     try {
-      await attachTaskSkills(t.id, target.id, i.skill_codes, ctx.agent.code);
+      await attachTaskSkills(t.id, target.id, sk.codes, sk.auto ? "auto:" + ctx.agent.code : ctx.agent.code);
     } catch (e) {
-      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
-      throw e;
+      if (!sk.auto) { await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id); throw e; }   // une suggestion automatique ne bloque jamais la mission
     }
     await db().from("ai_agent_communications").insert({
       de_agent_id: ctx.agent.id, vers_agent_id: target.id, task_id: t.id, type: "transmission",
@@ -523,7 +533,8 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
       }
       produit = pr.id;
     }
-    await validateTaskSkills(target.id, i.skill_codes);
+    const sk = await resolveSkillCodes(target.id, i.skill_codes, `${i.titre ?? ""} ${i.description ?? ""}`);
+    await validateTaskSkills(target.id, sk.codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       produit, resultat_attendu: typeof i.resultat_attendu === "string" && i.resultat_attendu.trim() ? clip(i.resultat_attendu.trim(), 1000) : null,
       parent_id: ctx.task.id, agent_id: target.id, donneur_agent_id: ctx.agent.id,
@@ -539,10 +550,9 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     if (actualError || !actualTask?.agent_id) throw new Error(actualError?.message ?? "Agent réellement affecté introuvable");
     const actualAgent = ctx.org.byId(actualTask.agent_id);
     try {
-      await attachTaskSkills(t.id, actualTask.agent_id, i.skill_codes, ctx.agent.code);
+      await attachTaskSkills(t.id, actualTask.agent_id, sk.codes, sk.auto ? "auto:" + ctx.agent.code : ctx.agent.code);
     } catch (e) {
-      await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id);
-      throw e;
+      if (!sk.auto) { await db().from("ai_agent_tasks").update({ statut: "annulee" }).eq("id", t.id); throw e; }
     }
     if (deps.length) {
       const { error: e2 } = await db().from("ai_task_dependencies").insert(deps.map((d) => ({ task_id: t.id, depend_de: d })));
@@ -562,6 +572,48 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     });
     if (error) throw new Error(error.message);
     return { ok: true, proposition_id: data, consigne: "Proposition soumise à la direction ; elle n'est active qu'après décision humaine." };
+  },
+
+  async consulter_competences(ctx, i) {
+    const besoin = typeof i.besoin === "string" ? i.besoin.trim() : "";
+    const code = typeof i.agent_code === "string" ? i.agent_code.trim() : "";
+    const nomAgent = (id: string | null) => (id ? ctx.org.byId(id)?.nom ?? "?" : null);
+    if (besoin) {
+      const { data, error } = await db().rpc("ai_skills_suggest", { p_text: clip(besoin, 500), p_agent: null, p_n: 6, p_only_assigned: false, p_min: 0.15 });
+      if (error) throw new Error(error.message);
+      const codes = (data ?? []).map((r: { skill_code: string }) => r.skill_code);
+      const { data: holders } = codes.length ? await db().from("ai_agent_skills").select("agent_id, skill_code").in("skill_code", codes) : { data: [] };
+      return {
+        competences: (data ?? []).map((r: { skill_code: string; nom: string; categorie: string; score: number }) => ({
+          code: r.skill_code, nom: r.nom, famille: r.categorie, pertinence: Math.round(r.score * 100) / 100,
+          agents: (holders ?? []).filter((h: { skill_code: string }) => h.skill_code === r.skill_code).map((h: { agent_id: string }) => nomAgent(h.agent_id)).filter(Boolean).slice(0, 12),
+        })),
+        consigne: "Constitue l'équipe avec les agents qui possèdent les compétences pertinentes ; une compétence sans agent est une lacune à signaler, pas à inventer.",
+      };
+    }
+    if (code) {
+      const a = ctx.org.byCode(code);
+      if (!a) throw new Error(`agent_code : agent « ${clip(code, 60)} » introuvable`);
+      const [{ data: own }, { data: stats }] = await Promise.all([
+        db().from("ai_agent_skills").select("skill_code, ai_skills!inner(nom, categorie, actif, statut_validation)").eq("agent_id", a.id).order("ordre"),
+        db().rpc("ai_skill_stats", { p_jours: 90 }),
+      ]);
+      const mine = (stats ?? []).filter((x: { agent_id: string }) => x.agent_id === a.id);
+      return {
+        agent: a.nom,
+        competences: (own ?? []).slice(0, 40).map((x: any) => {
+          const m = mine.find((y: { skill_code: string }) => y.skill_code === x.skill_code);
+          return { code: x.skill_code, nom: x.ai_skills.nom, famille: x.ai_skills.categorie, validee: x.ai_skills.actif && x.ai_skills.statut_validation === "validee",
+            maitrise: m?.niveau ?? "non_evalue", evaluations: m?.evaluations ?? 0, score_moyen: m?.score_moyen ?? null, taux_reussite: m?.taux_reussite ?? null };
+        }),
+      };
+    }
+    const { data, error } = await db().rpc("ai_skill_gaps", { p_jours: 30 });
+    if (error) throw new Error(error.message);
+    return { lacunes: (data ?? []).slice(0, 25).map((r: { kind: string; skill_code: string | null; agent_id: string | null; missions: number; exemple: string }) => ({
+      type: r.kind === "non_affectee" ? "compétence pertinente non affectée à l'agent" : "mission sans compétence pertinente (compétence à proposer)",
+      competence: r.skill_code, agent: nomAgent(r.agent_id), missions: r.missions, exemple: clip(r.exemple, 100) })),
+      consigne: "Une lacune se traite par affectation (admin) ou par proposer_competence : jamais par une compétence non validée." };
   },
 
   async attendre_sous_taches(ctx) {

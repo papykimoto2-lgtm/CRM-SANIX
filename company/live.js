@@ -19,7 +19,7 @@ const ORIGIN = location.origin;
 const STATES = { run: ["Au travail", "#22D3EE"], wait: ["Coordonne ses équipes", "#A855F7"], valid: ["Attend une validation", "#F59E0B"], bad: ["Mission bloquée", "#EF4444"], queue: ["Mission en attente", "#64748B"], idle: ["Disponible", "#3B5A94"], off: ["Suspendu", "#475569"] };
 const TASK_C = { en_cours: "#22D3EE", attente_sous_taches: "#A855F7", attente_validation: "#F59E0B", a_faire: "#64748B", bloquee: "#EF4444", echouee: "#EF4444", terminee: "#22C55E" };
 const TASK_L = { en_cours: "En cours", attente_sous_taches: "Attend ses équipes", attente_validation: "À valider", a_faire: "À faire", bloquee: "Bloquée", echouee: "Échouée", terminee: "Terminée", annulee: "Annulée" };
-const D = { agents: [], depts: [], tasks: [], memoryTasks: [], memories: [], skillAssignments: [], skillEvaluations: [], skillEvaluationsAvailable: false, tasks90: null, orderRows: null, execRows: null, execConfig: null, products: null, productAliases: null, actions: [], relationRows: [], created: {}, recent: [], todayRows: [], nToday: 0, nTotal: 0, approvals: 0, budget: null, costCenter: null, costCenter90: null, salesRows: null, offerRows: null, whatsapp: null, gov: null, prospectHistory: null, prospectNetworkOrigin: null, sel: null, taskFilter: "all", lastId: 0, first: true, fails: 0, journalAgent: "", journalKind: "" };
+const D = { agents: [], depts: [], tasks: [], memoryTasks: [], memories: [], skillAssignments: [], skillEvaluations: [], skillCatalog: [], skillGaps: [], skillEvaluationsAvailable: false, tasks90: null, orderRows: null, execRows: null, execConfig: null, products: null, productAliases: null, actions: [], relationRows: [], created: {}, recent: [], todayRows: [], nToday: 0, nTotal: 0, approvals: 0, budget: null, costCenter: null, costCenter90: null, salesRows: null, offerRows: null, whatsapp: null, gov: null, prospectHistory: null, prospectNetworkOrigin: null, sel: null, taskFilter: "all", lastId: 0, first: true, fails: 0, journalAgent: "", journalKind: "" };
 let sb = null;
 
 // ───────── Configuration et session ─────────
@@ -73,14 +73,17 @@ async function pull() {
     safe(sb.from("ai_approvals").select("id,type,motif,payload,statut,created_at,agent_id,task_id,commentaire").eq("statut", "en_attente").order("created_at", { ascending: false }).limit(20), null),
     safe(sb.from("ai_agent_communications").select("id,type,objet,contenu,created_at,de_agent_id,vers_agent_id,task_id").order("created_at", { ascending: false }).limit(120), null),
   ]);
-  const [skillAssignments, skillEvaluations] = await Promise.all([
+  const [skillAssignments, skillEvaluations, skillCatalog, skillGaps] = await Promise.all([
     safe(sb.from("ai_agent_skills").select("agent_id,skill_code,ordre").order("ordre"), null),
-    safe(sb.from("ai_skill_evaluations").select("id,agent_id,skill_code,resultat,score,created_at").gte("created_at", since(90)).order("created_at", { ascending: false }).limit(2000), null),
+    safe(sb.from("ai_skill_evaluations").select("id,agent_id,skill_code,resultat,score,latence_ms,cout_usd,created_at").gte("created_at", since(90)).order("created_at", { ascending: false }).limit(2000), null),
+    safe(sb.from("ai_skills").select("code,nom,categorie,actif,statut_validation"), null),
+    safe(sb.rpc("ai_skill_gaps", { p_jours: 30 }), null),
   ]);
   if (!ag?.data || !tk?.data) throw safe.err ?? new Error("Données indisponibles");
   if (!D.depts.length) { const dp = await safe(sb.from("ai_departments").select("id,nom,couleur"), null); D.depts = dp?.data ?? []; }
   D.agents = ag.data; D.tasks = tk.data; D.actions = ac?.data ?? D.actions; D.relationRows = relationRows?.data ?? D.relationRows;
   D.skillAssignments = skillAssignments?.data ?? D.skillAssignments; D.skillEvaluations = skillEvaluations?.data ?? D.skillEvaluations; D.skillEvaluationsAvailable = Array.isArray(skillEvaluations?.data);
+  D.skillCatalog = skillCatalog?.data ?? D.skillCatalog; D.skillGaps = skillGaps?.data ?? D.skillGaps;
   D.pendingApprovals = approvalRows?.data ?? [];
   D.communications = communicationRows?.data ?? [];
   if (cr?.data) { D.created = {}; for (const r of cr.data) if (r.task_id) D.created[r.task_id] = (D.created[r.task_id] ?? 0) + 1; }
@@ -897,6 +900,19 @@ function renderTicker() {
   const tr = $("#ticker"); if (tr.dataset.k !== one) { tr.dataset.k = one; tr.innerHTML = one + one; }
 }
 function renderLegend() { $("#legend").innerHTML = Object.entries(STATES).map(([, [l, c]]) => `<span><i style="background:${c};box-shadow:0 0 8px ${c}"></i>${l}</span>`).join(""); }
+const MASTERY = { expert: ["Expert", "#34D399"], confirme: ["Confirmé", "#50B9FF"], apprentissage: ["En apprentissage", "#FBBF24"], non_evalue: ["Non évalué", "#7893AD"] };
+function masteryOf(evs) { const n = evs.length, mean = n ? evs.reduce((t, x) => t + (Number(x.score) || 0), 0) / n : 0; return n === 0 ? "non_evalue" : n >= 5 && mean >= 80 ? "expert" : n >= 3 && mean >= 65 ? "confirme" : "apprentissage"; }
+function agentSkillsHtml(a) {
+  const own = (D.skillAssignments || []).filter((x) => String(x.agent_id) === String(a.id)), cat = D.skillCatalog || [];
+  const rows = own.slice(0, 12).map((x) => {
+    const sk = cat.find((s) => s.code === x.skill_code), evs = (D.skillEvaluations || []).filter((e) => String(e.agent_id) === String(a.id) && e.skill_code === x.skill_code && e.resultat !== "non_applicable");
+    const m = MASTERY[masteryOf(evs)], mean = evs.length ? Math.round(evs.reduce((t, e) => t + (Number(e.score) || 0), 0) / evs.length) : null;
+    return `<div class="mis" style="--c:${m[1]};margin-top:6px"><b>${esc(sk?.nom || x.skill_code)}</b><small>${esc(m[0])}${evs.length ? ` · ${mean}/100 · ${evs.length} éval.` : ""}</small></div>`;
+  }).join("");
+  const gaps = (D.skillGaps || []).filter((g) => g.kind === "non_affectee" && String(g.agent_id) === String(a.id)).slice(0, 4)
+    .map((g) => `<div class="mis" style="--c:#FBBF24;margin-top:6px"><b>À acquérir : ${esc(cat.find((s) => s.code === g.skill_code)?.nom || g.skill_code)}</b><small>${esc(g.missions)} mission(s) pertinente(s) sans cette compétence</small></div>`).join("");
+  return `<h3 style="margin:10px 0 0;font-size:12px">COMPÉTENCES · ${own.length}</h3>${rows || '<div class="muted" style="margin-top:6px">Aucune compétence affectée.</div>'}${gaps}`;
+}
 function renderDetail() {
   const el = $("#detail"), a = agentById(D.sel);
   if (D.relationSel) {
@@ -1135,7 +1151,7 @@ function renderDetail() {
   }
   if (!a) { el.hidden = true; return; }
   const st = STATES[agentState(a)], mine = D.tasks.filter((t) => t.agent_id === a.id && OPENS.includes(t.statut)).slice(0, 4);
-  el.hidden = false; el.innerHTML = `<h2>${esc(a.nom)} <span class="tag" style="--c:${st[1]}">${esc(st[0])}</span></h2><div class="muted" style="font-size:12px">${esc(a.fonction ?? "")}</div>${mine.map((t) => `<div class="mis" style="--c:${TASK_C[t.statut]};margin-top:6px"><b>${esc(clip(t.titre, 80))}</b><small>${esc(TASK_L[t.statut])} · P${esc(t.priorite)}</small></div>`).join("") || `<div class="muted" style="margin-top:6px">Aucune mission ouverte.</div>`}`;
+  el.hidden = false; el.innerHTML = `<h2>${esc(a.nom)} <span class="tag" style="--c:${st[1]}">${esc(st[0])}</span></h2><div class="muted" style="font-size:12px">${esc(a.fonction ?? "")}</div>${mine.map((t) => `<div class="mis" style="--c:${TASK_C[t.statut]};margin-top:6px"><b>${esc(clip(t.titre, 80))}</b><small>${esc(TASK_L[t.statut])} · P${esc(t.priorite)}</small></div>`).join("") || `<div class="muted" style="margin-top:6px">Aucune mission ouverte.</div>`}${agentSkillsHtml(a)}`;
 }
 
 // ───────── Réseau animé (canvas 2D) ─────────
@@ -1265,7 +1281,7 @@ function syncMemoryBrain3D() {
   }
   const active = requested && !!memoryBrain3d;
   relationsView?.setBrain3D(active);
-  memoryBrain3d?.update({ memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
+  memoryBrain3d?.update({ memories: relationsView?.getMemoryRows ? relationsView.getMemoryRows() : (D.memories || []), agents: D.agents || [], skillAssignments: D.skillAssignments || [], skillCatalog: D.skillCatalog || [], skillEvaluations: D.skillEvaluations || [], skillEvaluationsAvailable: D.skillEvaluationsAvailable });
   memoryBrain3d?.setActive(active);
 }
 const relationFilters = { agent: "", product: "", prospect: "" };
@@ -1323,7 +1339,7 @@ const api3d = {
     if (r.type === "memory") { api3d.onMemory(r.memory); return true; }
     const el = $("#relations-memory-detail"); if (!el) return false;
     const ok = r.memories.filter((m) => m.statut === "valide").length, shared = r.memories.filter((m) => !m.agent_id).length;
-    el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE · souvenirs propres aux agents" : "DROIT · mémoire partagée et connaissances validées"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`
+    el.innerHTML = `<button type="button" class="memory-detail-close" data-memory-close aria-label="Fermer">×</button><b>🧠 HÉMISPHÈRE ${r.side < 0 ? "GAUCHE · exécution et opérations (développement, finance, gestion, data, juridique)" : "DROIT · stratégie et intelligence (prospection, commercial, marketing, communication, stratégie)"}</b><small>${r.agents.length} agent(s) · ${r.memories.length} souvenir(s) · ${ok} validé(s) · ${r.memories.length - ok} à vérifier · ${shared} partagé(s)</small>`
       + (r.agents.length ? `<p>${r.agents.slice(0, 12).map((a) => esc(a.nom || a.code || "Agent")).join(" · ")}</p>` : "")
       + r.memories.slice(0, 5).map((m) => `<small>• ${esc(clip(m.contenu, 110))}</small>`).join("")
       + `<small>Touchez un agent ou un neurone doré pour son détail.</small>`;

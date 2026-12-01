@@ -422,6 +422,14 @@ function buildContext(raw) {
       out.push(`M\xE9moire [${nature} \xB7 fiabilit\xE9 indicative ${clipS(m.fiabilite, 4)}/100 \xB7 preuve ${clipS(m.niveau_preuve, 4)} \xB7 ${m.partage ? "partag\xE9e" : "agent"}] : ${clipS(m.contenu, 360)}`);
     }
   }
+  const comp = c.competences && typeof c.competences === "object" ? c.competences : {};
+  if (comp.lacunes_disponibles === false) out.push("Lacunes de comp\xE9tences indisponibles : ne pr\xE9tends pas les avoir analys\xE9es.");
+  else {
+    const gaps = Array.isArray(comp.lacunes) ? comp.lacunes.slice(0, 8) : [];
+    out.push("COMP\xC9TENCES \u2014 LACUNES D\xC9TECT\xC9ES c\xF4t\xE9 serveur sur 30 jours (constats, jamais des ordres ; une comp\xE9tence se propose, ne s'invente pas) :");
+    if (!gaps.length) out.push("Aucune lacune d\xE9tect\xE9e.");
+    for (const g of gaps) out.push(`${g.kind === "non_affectee" ? "Comp\xE9tence pertinente non affect\xE9e" : "Mission sans comp\xE9tence pertinente"} | ${clipS(g.skill_code ?? "\u2014", 50)} | ${clipS(g.missions, 4)} mission(s) | ${clipS(g.exemple, 100)}`);
+  }
   if (brain.objectifs_disponibles === false) out.push("Goal Engine indisponible : ne donne aucun chiffre d'objectif non v\xE9rifi\xE9.");
   else {
     const goals = Array.isArray(brain.objectifs) ? brain.objectifs.slice(0, 12) : [];
@@ -747,6 +755,8 @@ Deno.serve(async (req) => {
       objectifs: brainGoals.error ? [] : (brainGoals.data ?? []).filter((g) => g.statut === "actif").slice(0, 12),
       objectifs_disponibles: !brainGoals.error
     };
+    const skillGaps = await db().rpc("ai_skill_gaps", { p_jours: 30 });
+    context.competences = { lacunes_disponibles: !skillGaps.error, lacunes: skillGaps.error ? [] : (skillGaps.data ?? []).slice(0, 8) };
     if (brainMemory.error) console.warn("Jarvis : m\xE9moire neuronale indisponible", brainMemory.error.message);
     if (brainGoals.error) console.warn("Jarvis : Goal Engine indisponible", brainGoals.error.message);
     if (asksFinance(message)) {

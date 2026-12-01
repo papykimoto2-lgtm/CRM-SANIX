@@ -77,9 +77,13 @@ export function createMemoryBrain3D(host){
  const memoryHalos=new THREE.InstancedMesh(new THREE.SphereGeometry(.1,12,8),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.2,depthWrite:false,blending:THREE.AdditiveBlending}),MEM_MAX);
  for(const im of [memoryNodes,memoryHalos]){im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);im.count=0;im.frustumCulled=false;brain.add(im);}
  const dummy=new THREE.Object3D(),tmpV=new THREE.Vector3();
- const memSideOf=m=>(m&&(m.agent_id==null||m.statut==="valide"))?1:-1;
  const memColor=m=>m.statut==="valide"?0x34d399:m.agent_id?0xfbbf24:0xa78bfa;
- const agentSideOf=a=>{let h=0;const k=String(a.id||a.code||"");for(let i=0;i<k.length;i++)h=(h*31+k.charCodeAt(i))>>>0;return h%2?1:-1;};
+ // Hémisphères par familles de compétences : gauche = exécution et opérations ; droit = stratégie et intelligence.
+ const FAM_LEFT=new Set(["developpement","finance","juridique","gestion","data"]),FAM_RIGHT=new Set(["intelligence","prospection","commercial","marketing","communication","strategie"]);
+ let sideByAgent=new Map();
+ const hashSide=a=>{let h=0;const k=String(a.id||a.code||"");for(let i=0;i<k.length;i++)h=(h*31+k.charCodeAt(i))>>>0;return h%2?1:-1;};
+ const agentSideOf=a=>sideByAgent.get(String(a.id))??hashSide(a);
+ const memSideOf=m=>{if(!m)return -1;const s=m.agent_id!=null?sideByAgent.get(String(m.agent_id)):undefined;return s!==undefined?s:((Number(m.id)||0)%2?1:-1);};
  function memoryCortexPosition(k,total,side){
   const t=(k+.5)/Math.max(1,total),a=k*2.399963229728653+(side>0?.9:2.1),rr=Math.sqrt(Math.max(0,1-(2*t-1)**2));
   const n=new THREE.Vector3(Math.sin(a)*rr,2*t-1,Math.cos(a)*rr);
@@ -90,7 +94,10 @@ export function createMemoryBrain3D(host){
  const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[],memRows=[],memSide=[],memPos=[],agentSig="",lost=false,lifecycle={};
  function update(data={}){
   const memories=Array.isArray(data)?data:(data.memories||[]),agents=Array.isArray(data.agents)?data.agents:[],assignments=Array.isArray(data.skillAssignments)?data.skillAssignments:[],evaluations=Array.isArray(data.skillEvaluations)?data.skillEvaluations:[],evaluationAccess=data.skillEvaluationsAvailable!==false;
-  const sig=agents.filter(a=>a.etat!=="archive").slice(0,36).map(a=>a.id+":"+a.etat+":"+(a.nom||a.code)).join("|")+"#"+assignments.length+"#"+evaluations.length+"#"+evaluations.reduce((t,x)=>t+(Number(x.score)||0),0)+"#"+evaluationAccess;
+  const catMap=new Map((Array.isArray(data.skillCatalog)?data.skillCatalog:[]).map(k=>[k.code,k.categorie]));
+  sideByAgent=new Map();
+  for(const a of agents){let l=0,r=0;for(const x of assignments){if(String(x.agent_id)!==String(a.id))continue;const c=catMap.get(x.skill_code);if(FAM_LEFT.has(c))l++;else if(FAM_RIGHT.has(c))r++;}sideByAgent.set(String(a.id),l>r?-1:r>l?1:hashSide(a));}
+  const sig=agents.filter(a=>a.etat!=="archive").slice(0,36).map(a=>a.id+":"+a.etat+":"+(a.nom||a.code)).join("|")+"#"+assignments.length+"#"+evaluations.length+"#"+evaluations.reduce((t,x)=>t+(Number(x.score)||0),0)+"#"+evaluationAccess+"#"+catMap.size+"#"+[...sideByAgent.values()].join("");
   if(sig!==agentSig){agentSig=sig;
   for(let i=agentGroup.children.length-1;i>=0;i--){const o=agentGroup.children[i];agentGroup.remove(o);o.geometry?.dispose?.();if(o.material?.map)o.material.map.dispose();o.material?.dispose?.();}
   agentMeshes=[];flowParticles=[];
