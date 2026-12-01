@@ -102,7 +102,7 @@ alter table public.ai_skill_proposals enable row level security;
 alter table public.ai_skill_evaluations enable row level security;
 revoke all on public.ai_skill_versions, public.ai_skill_proposals, public.ai_skill_evaluations from anon, authenticated;
 grant select, insert, update, delete on public.ai_skill_versions, public.ai_skill_proposals, public.ai_skill_evaluations to service_role;
-grant usage, select on all sequences in schema public to service_role;
+grant usage, select on sequence public.ai_skill_versions_id_seq, public.ai_skill_evaluations_id_seq to service_role;
 
 -- Historique immuable des versions publiées. Le numéro est préparé avant écriture,
 -- puis la photographie est insérée après écriture pour respecter la FK vers ai_skills.
@@ -111,7 +111,11 @@ language plpgsql set search_path = public as $fn$
 begin
   if tg_op = 'INSERT' then
     new.version := greatest(new.version, 1);
-  elsif new.nom is distinct from old.nom or new.description is distinct from old.description or new.contenu is distinct from old.contenu then
+  elsif new.nom is distinct from old.nom or new.description is distinct from old.description or new.contenu is distinct from old.contenu
+    or new.categorie is distinct from old.categorie or new.niveau is distinct from old.niveau
+    or new.outils_requis is distinct from old.outils_requis or new.entrees is distinct from old.entrees
+    or new.sorties is distinct from old.sorties or new.criteres_qualite is distinct from old.criteres_qualite
+    or new.tests_acceptation is distinct from old.tests_acceptation then
     new.version := old.version + 1;
     new.updated_at := now();
   end if;
