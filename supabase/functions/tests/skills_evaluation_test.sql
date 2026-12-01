@@ -3,6 +3,7 @@ begin;
 
 do $test$
 declare
+  v_manager uuid;
   v_agent uuid;
   v_task uuid;
   v_skill text := 'test_skill_v4_evidence';
@@ -15,7 +16,11 @@ declare
 begin
   select id into v_dept from public.ai_departments order by id limit 1;
   insert into public.ai_agents(code, nom, fonction, departement_id, niveau)
-  values ('test_skills_v4_agent', 'Agent test V4', 'Agent de test', coalesce(v_dept, 'direction'), 3)
+  values ('test_skills_v4_manager', 'Responsable test V4', 'Responsable de test', coalesce(v_dept, 'direction'), 1)
+  returning id into v_manager;
+
+  insert into public.ai_agents(code, nom, fonction, departement_id, niveau, manager_id)
+  values ('test_skills_v4_agent', 'Agent test V4', 'Agent de test', coalesce(v_dept, 'direction'), 3, v_manager)
   returning id into v_agent;
 
   insert into public.ai_skills(code, nom, description, contenu, actif, statut_validation)
@@ -32,7 +37,7 @@ begin
   insert into public.ai_task_skill_links(task_id, agent_id, skill_code, skill_version, linked_by)
   values (v_task, v_agent, v_skill, 1, 'test');
 
-  v_eval := public.ai_skill_record_task_evaluation(v_task, 70, 'Revue humaine : résultat partiel, méthode correcte.', v_agent);
+  v_eval := public.ai_skill_record_task_evaluation(v_task, 70, 'Revue humaine : résultat partiel, méthode correcte.', v_manager);
   if (v_eval->>'evaluations_creees')::integer <> 1 then
     raise exception 'V4 : une compétence liée devait être évaluée, reçu %', v_eval;
   end if;
@@ -47,7 +52,7 @@ begin
     raise exception 'V4 : les preuves de la mission ne sont pas conservées : %', v_proof;
   end if;
 
-  v_eval := public.ai_skill_record_task_evaluation(v_task, 92, 'Revue humaine mise à jour : résultat excellent.', v_agent);
+  v_eval := public.ai_skill_record_task_evaluation(v_task, 92, 'Revue humaine mise à jour : résultat excellent.', v_manager);
   select count(*), max(score), max(resultat)
     into v_count, v_score, v_resultat
   from public.ai_skill_evaluations where task_id = v_task and skill_code = v_skill;
