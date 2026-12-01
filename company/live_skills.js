@@ -12,7 +12,7 @@ export function initSkillsPanel(sb) {
   async function load() {
     list.innerHTML = '<p class="sk-empty">Lecture du catalogue…</p>';
     const [s,a,k] = await Promise.all([
-      sb.from("ai_skills").select("*").order("categorie").order("nom"),
+      sb.from("ai_skills").select("*").order("nom"),
       sb.from("ai_agents").select("id,code,nom,etat").neq("etat","archive"),
       sb.from("ai_agent_skills").select("agent_id,skill_code,ordre").order("ordre")
     ]);
