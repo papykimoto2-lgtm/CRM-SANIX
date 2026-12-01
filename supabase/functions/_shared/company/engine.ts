@@ -59,6 +59,22 @@ async function buildBrief(ctx: CoCtx): Promise<Brief> {
   if (task.objectifs?.length) L.push(`Objectifs :\n${task.objectifs.map((o) => `- ${o}`).join("\n")}`);
   if (task.entrees) L.push(`Données transmises :\n<donnees_transmises>\n${clip(task.entrees, 12000)}\n</donnees_transmises>`);
 
+  // Compétences réellement attribuées à cet agent : seuls ces codes peuvent être liés aux missions.
+  const { data: assignedSkills, error: skillsError } = await db().from("ai_agent_skills")
+    .select("skill_code, ai_skills!inner(code, nom, description, actif, statut_validation)")
+    .eq("agent_id", agent.id).order("ordre");
+  if (skillsError) {
+    L.push("Compétences attribuées : lecture indisponible. Ne renseigne aucun code de compétence dans une délégation.");
+  } else {
+    const validSkills = (assignedSkills ?? []).filter((x: any) =>
+      x.ai_skills?.actif === true && x.ai_skills?.statut_validation === "validee"
+    );
+    L.push(validSkills.length
+      ? "COMPÉTENCES VALIDÉES AFFECTÉES À TON PROFIL (codes exacts à utiliser uniquement si la mission les mobilise réellement) :\\n" +
+        validSkills.map((x: any) => `- ${x.skill_code} — ${x.ai_skills.nom} : ${clip(x.ai_skills.description, 220)}`).join("\\n")
+      : "Aucune compétence active et validée n'est affectée à ton profil. Ne rattache aucune compétence aux missions déléguées.");
+  }
+
   // Chaîne de mission : le « pourquoi » de la tâche
   const chain: string[] = [];
   let cur: string | null = task.parent_id;
