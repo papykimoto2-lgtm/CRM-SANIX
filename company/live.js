@@ -761,13 +761,7 @@ function renderExecutiveCommandCenter() {
   else if (attainment !== null && attainment < Math.round(elapsed/days*100)) alerts.push("Le rythme de CA est inférieur à la progression calendaire de l’objectif.");
   if (D.execRows !== null && !expenses.length) alerts.push("Aucune dépense de gestion saisie pour le mois.");
   if (productRows.some(([id])=>id==="hors_perimetre")) alerts.push("Certaines commandes ne sont pas encore rattachées à un logiciel du catalogue.");
-  const report = "RAPPORT DE DIRECTION SANIX — "+month+"
-CA signé HT : "+money(ca)+"
-Objectif : "+(goal>0?money(goal):"non défini")+"
-Atteinte : "+fmtPct(attainment)+"
-Dépenses réelles saisies : "+(D.execRows===null?"indisponibles":money(expenseActual))+"
-Dépenses retenues (réel sinon prévu) : "+(D.execRows===null?"indisponibles":money(expenseRetained))+"
-Solde après dépenses suivies (indicateur simplifié, pas un bénéfice) : "+(D.execRows===null?"non calculé":money(ca-expenseRetained));
+  const report = "RAPPORT DE DIRECTION SANIX — "+month+"\nCA signé HT : "+money(ca)+"\nObjectif : "+(goal>0?money(goal):"non défini")+"\nAtteinte : "+fmtPct(attainment)+"\nDépenses réelles saisies : "+(D.execRows===null?"indisponibles":money(expenseActual))+"\nDépenses retenues (réel sinon prévu) : "+(D.execRows===null?"indisponibles":money(expenseRetained))+"\nSolde après dépenses suivies (indicateur simplifié, pas un bénéfice) : "+(D.execRows===null?"non calculé":money(ca-expenseRetained));
   el.innerHTML = `<div class="panel-head"><h2>Executive Command Center · V15</h2><span class="panel-source">Pilotage global · lecture seule</span></div>
     <div class="executive-grid">
       <div><b>${D.orderRows===null?"n/d":money(ca)}</b><small>CA signé HT · mois en cours</small></div>
