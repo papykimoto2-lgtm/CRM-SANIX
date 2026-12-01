@@ -88,6 +88,9 @@ jobs:
       - name: Test d'intégration — durcissement de la mémoire des agents
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/memoire_hardening_test.sql
 
+      - name: Test d'intégration — agents experts (périmètre, auteur agent, plafonds)
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/agents_experts_test.sql
+
       - name: Vérifier la migration de garde-fou
         run: |
           psql -v ON_ERROR_STOP=1 -d vc_tpl -c "select pg_get_functiondef('public.ai_task_proof()'::regprocedure);"

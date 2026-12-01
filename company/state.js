@@ -56,7 +56,7 @@ export function execState() {
 }
 export function chatBody(intro) {
   const { working, thinking, waiting } = execState();
-  const msgs = S.exec.map((m) => html`<div class="msg ${m.auteur === "president" ? "p" : "d"}">${m.contenu}<small>${m.auteur === "president" ? "Vous" : dgName()} · ${fmtDT(m.created_at)}</small></div>`);
+  const msgs = S.exec.map((m) => html`<div class="msg ${m.auteur === "president" ? "p" : "d"}">${m.contenu}<small>${m.auteur === "president" ? "Vous" : m.auteur === "agent" ? (agentBy(m.agent_id)?.nom ?? "Agent IA") + " · agent" : dgName()} · ${fmtDT(m.created_at)}</small></div>`);
   return html`${msgs.length ? msgs : intro}${thinking ? html`<div class="think"><i></i>${working ? `${dgName()} travaille sur votre demande…` : `${dgName()} coordonne les équipes (${waiting} mission${waiting > 1 ? "s" : ""} en cours)`}</div>` : ""}`;
 }
 
