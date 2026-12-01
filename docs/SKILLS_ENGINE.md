@@ -35,3 +35,9 @@ La migration conserve les compétences déjà présentes, les classe et ajoute d
 - La preuve conserve l'identifiant et le contexte de la mission ; les réévaluations mettent à jour la même ligne par couple mission/compétence.
 - Une mission non terminée ne peut pas être enregistrée comme réussite de compétence.
 - Sans compétence liée ou sans revue humaine, aucune évaluation n'est créée.
+
+## V5 — Durcissement
+- Mode abonnement et mode API ne livrent que les compétences `validee` ; la méthode complète n'est injectée que pour les compétences liées à la mission.
+- Les agents proposent via l'outil `proposer_competence` ; la direction tranche via l'action `skill_review` (`ai_skill_review_proposal`) : examinateur authentifié distinct du proposant, tests proposés copiés dans `tests_acceptation`, refus tracé.
+- `ai_skill_evaluations` et `ai_skill_versions` sont en `on delete restrict` : archiver (`actif = false`) au lieu de supprimer.
+- Un rattachement mission/compétence conserve la version d'origine ; les compétences demandées sont validées avant la création de la mission.

@@ -106,6 +106,13 @@ export function companySchemas(departmentIds: string[]): Record<string, Anthropi
       resultat_attendu: str("Résultat vérifiable attendu à la clôture (optionnel mais recommandé)"),
       skill_codes: arr("Codes exacts des compétences validées de l'agent destinataire, affichées dans le brief. Ne rien deviner."),
     }, ["agent_code", "titre", "description", "objectifs", "priorite"]),
+    proposer_competence: T("proposer_competence", "Propose une nouvelle compétence (méthode de métier) à la direction. Elle reste en attente : jamais publiée sans décision humaine.", {
+      code: str("Identifiant en minuscules, chiffres et _ (3-50 caractères)"), nom: str(), description: str("10-500 caractères"),
+      contenu: str("Méthode complète : objectif, étapes, interdits (50-16000 caractères)"),
+      categorie: str("Famille", { enum: ["intelligence","developpement","prospection","commercial","marketing","finance","juridique","gestion","data","communication","strategie","apprentissage","transversal"] }),
+      motif: str("Lacune constatée et justification (10-1000 caractères)"),
+      cas_usage: arr("Cas d'usage"), tests: arr("Tests d'acceptation proposés"),
+    }, ["code", "nom", "description", "contenu", "categorie", "motif"]),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'à la fin de tes sous-missions ou de ta réunion ; tu seras relancé avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail terminé d'un subordonné. La note alimente les compétences explicitement liées à la mission, avec les preuves disponibles.", {
       task_id: str(), note: int("0-100"), commentaire: str(),
@@ -153,8 +160,8 @@ function mustCommand(ctx: CoCtx, target: AgentRow): void {
   if (!ctx.org.commands(ctx.agent, target)) throw new Error(`Autorité insuffisante : ${target.nom} n'est pas ton subordonné`);
 }
 
-/** Rattache uniquement les compétences explicitement choisies et déjà validées/attribuées à l'agent réel. */
-async function attachTaskSkills(taskId: string, agentId: string, raw: unknown, linkedBy: string): Promise<string[]> {
+/** Valide (sans écrire) les compétences demandées : à appeler AVANT de créer la mission, pour ne jamais créer puis annuler. */
+async function validateTaskSkills(agentId: string, raw: unknown): Promise<string[]> {
   const codes = [...new Set(list(raw, 10, 100).map((x) => x.trim()))];
   if (!codes.length) return [];
   const { data: assigned, error } = await db().from("ai_agent_skills")
@@ -166,6 +173,11 @@ async function attachTaskSkills(taskId: string, agentId: string, raw: unknown, l
   ).map((x: any) => x.skill_code));
   const invalid = codes.filter((code) => !valid.has(code));
   if (invalid.length) throw new Error(`Compétences non affectées, inactives ou non validées pour cet agent : ${invalid.join(", ")}`);
+  return codes;
+}
+/** Rattache uniquement les compétences explicitement choisies et déjà validées/attribuées à l'agent réel. */
+async function attachTaskSkills(taskId: string, agentId: string, raw: unknown, linkedBy: string): Promise<string[]> {
+  const codes = await validateTaskSkills(agentId, raw);
   const linked: string[] = [];
   for (const skill_code of codes) {
     const { data, error: linkError } = await db().rpc("ai_task_link_skill", {
@@ -337,6 +349,7 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     const { data: chain } = await db().rpc("ai_task_chain_agents", { p_task: ctx.task.id });
     const ids = new Set<string>((chain ?? []).map((x: unknown) => typeof x === "string" ? x : String((x as Record<string, string>).ai_task_chain_agents ?? Object.values(x as object)[0])));
     if (ids.has(target.id)) throw new Error(`Boucle évitée : ${target.nom} est déjà intervenu dans cette chaîne de traitement`);
+    await validateTaskSkills(target.id, i.skill_codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       parent_id: ctx.task.id, agent_id: target.id, donneur_agent_id: ctx.agent.id, type: "tache",
       titre: txt(i.titre, 200, "titre", 3), description: txt(i.instructions, 8000, "instructions", 3),
@@ -510,6 +523,7 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
       }
       produit = pr.id;
     }
+    await validateTaskSkills(target.id, i.skill_codes);
     const { data: t, error } = await db().from("ai_agent_tasks").insert({
       produit, resultat_attendu: typeof i.resultat_attendu === "string" && i.resultat_attendu.trim() ? clip(i.resultat_attendu.trim(), 1000) : null,
       parent_id: ctx.task.id, agent_id: target.id, donneur_agent_id: ctx.agent.id,
@@ -538,6 +552,16 @@ const IMPL: Record<string, (ctx: CoCtx, i: Record<string, any>) => Promise<unkno
     (ctx.assigned ??= new Set()).add(assignedId);
     move(ctx, ctx.agent.id, `assign:${assignedId}`, { lieu: "poste_agent", cible: assignedId, ms: 12000, motif: "brief" });
     return { task_id: t.id, agent: actualAgent?.code ?? assignedId, agent_reaffecte: assignedId !== target.id, statut: "a_faire", depend_de: deps };
+  },
+
+  async proposer_competence(ctx, i) {
+    const { data, error } = await db().rpc("ai_skill_propose", {
+      p_code: txt(i.code, 50, "code", 3), p_nom: txt(i.nom, 120, "nom", 3), p_description: txt(i.description, 500, "description", 10),
+      p_contenu: txt(i.contenu, 16000, "contenu", 50), p_categorie: txt(i.categorie, 40, "categorie", 3), p_motif: txt(i.motif, 1000, "motif", 10),
+      p_cas_usage: list(i.cas_usage, 10, 300), p_tests: list(i.tests, 10, 300), p_agent_id: ctx.agent.id,
+    });
+    if (error) throw new Error(error.message);
+    return { ok: true, proposition_id: data, consigne: "Proposition soumise à la direction ; elle n'est active qu'après décision humaine." };
   },
 
   async attendre_sous_taches(ctx) {

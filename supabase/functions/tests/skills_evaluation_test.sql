@@ -100,6 +100,18 @@ begin
   if v_resultat <> 'non_applicable' then
     raise exception 'V4 : mission bloquée → non_applicable, reçu %', v_resultat;
   end if;
+  -- V5 : la suppression d'une compétence évaluée est refusée (preuves conservées).
+  v_ok := false;
+  begin delete from public.ai_skills where code = v_skill;
+  exception when foreign_key_violation then v_ok := true; end;
+  if not v_ok then raise exception 'V5 : une compétence évaluée ne doit pas être supprimable'; end if;
+
+  -- V5 : un nouveau rattachement ne réécrit pas la version d'origine.
+  update public.ai_skills set contenu = contenu || ' Étape supplémentaire.' where code = v_skill;
+  perform public.ai_task_link_skill(v_task, v_skill, 'test');
+  if (select skill_version from public.ai_task_skill_links where task_id = v_task and skill_code = v_skill) <> 1 then
+    raise exception 'V5 : la version liée à la mission doit rester celle d''origine';
+  end if;
 end
 $test$;
 

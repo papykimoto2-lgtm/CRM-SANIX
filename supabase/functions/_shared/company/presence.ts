@@ -64,7 +64,7 @@ export function activityFor(tool: string, input: Record<string, any>): string | 
     case "create_offer": case "get_objection": return "negociation";
     case "escalate_to_human": case "demander_validation": case "demander_ressources": case "attendre_sous_taches": return "attente";
     case "creer_agent": case "modifier_agent": case "changer_etat_agent": case "assigner_mission": case "evaluer_tache":
-    case "convoquer_reunion": case "repondre_president": return "management";
+    case "convoquer_reunion": case "repondre_president": case "proposer_competence": return "management";
     case "terminer_mission": case "record_appointment_report": case "propose_commercial_action": return "preparation_rapport";
     case "signaler_difficulte": return "en_difficulte";
     default: return null;

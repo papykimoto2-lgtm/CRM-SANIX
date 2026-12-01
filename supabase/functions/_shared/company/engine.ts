@@ -61,7 +61,7 @@ async function buildBrief(ctx: CoCtx): Promise<Brief> {
 
   // Compétences réellement attribuées à cet agent : seuls ces codes peuvent être liés aux missions.
   const { data: assignedSkills, error: skillsError } = await db().from("ai_agent_skills")
-    .select("skill_code, ai_skills!inner(code, nom, description, actif, statut_validation)")
+    .select("skill_code, ai_skills!inner(code, nom, description, contenu, actif, statut_validation)")
     .eq("agent_id", agent.id).order("ordre");
   if (skillsError) {
     L.push("Compétences attribuées : lecture indisponible. Ne renseigne aucun code de compétence dans une délégation.");
@@ -73,6 +73,12 @@ async function buildBrief(ctx: CoCtx): Promise<Brief> {
       ? "COMPÉTENCES VALIDÉES AFFECTÉES À TON PROFIL (codes exacts à utiliser uniquement si la mission les mobilise réellement) :\\n" +
         validSkills.map((x: any) => `- ${x.skill_code} — ${x.ai_skills.nom} : ${clip(x.ai_skills.description, 220)}`).join("\\n")
       : "Aucune compétence active et validée n'est affectée à ton profil. Ne rattache aucune compétence aux missions déléguées.");
+    // Méthodes complètes des compétences explicitement liées à CETTE mission (les autres restent en simple rappel).
+    const { data: linkRows } = await db().from("ai_task_skill_links").select("skill_code").eq("task_id", task.id);
+    const linked = new Set((linkRows ?? []).map((r: any) => r.skill_code));
+    const methods = validSkills.filter((x: any) => linked.has(x.skill_code))
+      .map((x: any) => `### ${x.skill_code} — ${x.ai_skills.nom}\n${clip(x.ai_skills.contenu ?? "", 2000)}`);
+    if (methods.length) L.push("MÉTHODES DES COMPÉTENCES LIÉES À CETTE MISSION (à appliquer ; elles ne donnent aucune permission d'outil supplémentaire) :\n" + methods.join("\n\n"));
   }
 
   // Chaîne de mission : le « pourquoi » de la tâche

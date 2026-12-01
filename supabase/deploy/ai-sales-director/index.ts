@@ -1328,6 +1328,7 @@ function activityFor(tool, input) {
     case "evaluer_tache":
     case "convoquer_reunion":
     case "repondre_president":
+    case "proposer_competence":
       return "management";
     case "terminer_mission":
     case "record_appointment_report":
