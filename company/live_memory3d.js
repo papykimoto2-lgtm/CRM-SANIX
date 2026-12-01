@@ -77,7 +77,7 @@ export function createMemoryBrain3D(host){
  // Agents positionnés sur la surface corticale, avec une voie dédiée vers l'hippocampe.
  const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[];
  function update(data={}){
-  const memories=Array.isArray(data)?data:(data.memories||[]),agents=Array.isArray(data.agents)?data.agents:[];
+  const memories=Array.isArray(data)?data:(data.memories||[]),agents=Array.isArray(data.agents)?data.agents:[],assignments=Array.isArray(data.skillAssignments)?data.skillAssignments:[],evaluations=Array.isArray(data.skillEvaluations)?data.skillEvaluations:[],evaluationAccess=data.skillEvaluationsAvailable!==false;
   for(let i=agentGroup.children.length-1;i>=0;i--){const o=agentGroup.children[i];agentGroup.remove(o);o.geometry?.dispose?.();if(o.material?.map)o.material.map.dispose();o.material?.dispose?.();}
   agentMeshes=[];flowParticles=[];
   const activeAgents=agents.filter(a=>a.etat!=="archive").slice(0,36);
@@ -86,13 +86,21 @@ export function createMemoryBrain3D(host){
    const color=a.etat==="actif"||a.etat==="en_cours"?0x35e5c0:0x62d9ff;
    const marker=new THREE.Mesh(new THREE.SphereGeometry(.065,18,14),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.98}));marker.position.copy(p);agentGroup.add(marker);
    const halo=new THREE.Mesh(new THREE.SphereGeometry(.105,16,12),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.22,depthWrite:false}));halo.position.copy(p);agentGroup.add(halo);
-   const label=makeLabel(a.nom||a.code||"Agent");label.position.copy(p);label.position.y+=.16;agentGroup.add(label);
+   const ownSkills=assignments.filter(x=>String(x.agent_id)===String(a.id));
+   const ownSkillCodes=new Set(ownSkills.map(x=>x.skill_code));
+   const ownScores=evaluations.filter(x=>String(x.agent_id)===String(a.id)&&ownSkillCodes.has(x.skill_code)&&Number.isFinite(Number(x.score)));
+   const meanScore=ownScores.length?ownScores.reduce((sum,x)=>sum+Number(x.score),0)/ownScores.length:null;
+   const ringColor=meanScore===null?0x7893ad:meanScore>=80?0x35d89a:meanScore>=60?0x50b9ff:0xffbd62;
+   const ringRadius=.125+Math.min(ownSkills.length,12)*.004;
+   const skillRing=new THREE.Mesh(new THREE.TorusGeometry(ringRadius,.012,8,36),new THREE.MeshBasicMaterial({color:ringColor,transparent:true,opacity:.92}));
+   skillRing.position.copy(p);skillRing.rotation.x=Math.PI/2;agentGroup.add(skillRing);
+   const skillState=ownScores.length?Math.round(meanScore)+"/100":(evaluationAccess?"à évaluer":"mesure protégée");\n   const label=makeLabel((a.nom||a.code||"Agent")+" · "+ownSkills.length+" comp. · "+skillState);label.position.copy(p);label.position.y+=.19;agentGroup.add(label);
    // Aucun faisceau statique : une impulsion lumineuse discrète matérialise ponctuellement l'échange.
    const target=new THREE.Vector3(side*.57,-.48,-.18),mid=p.clone().lerp(target,.5);mid.z+=.24;
    const curve=new THREE.CatmullRomCurve3([p.clone(),mid,target]);
    const pulse=new THREE.Mesh(new THREE.SphereGeometry(.027,10,8),new THREE.MeshBasicMaterial({color:0xffd18a}));
    agentGroup.add(pulse);flowParticles.push({mesh:pulse,curve,offset:i*.17});
-   agentMeshes.push({mesh:marker,agent:a});
+   agentMeshes.push({mesh:marker,agent:a,skills:ownSkills.length,evaluations:ownScores.length,score:meanScore});
   });
   const rows=memories.slice(0,180);
   for(let i=0;i<180;i++){const visible=i<rows.length,side=i%2?1:-1,a=i*2.39996,r=.10+((i*17)%100)/100*.34;dummy.position.set(side*.57+Math.cos(a)*r*.5,-.48+Math.sin(a)*r*.38,-.18+Math.sin(a*1.7)*.42);dummy.scale.setScalar(visible?.75+(Number(rows[i]?.importance)||1)*.06:0);dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);const m=rows[i],score=Number(m?.fiabilite),col=m?.statut==="valide"&&Number.isFinite(score)&&score>=80?0x35d89a:Number.isFinite(score)&&score>=50?0x50b9ff:0xffbd62;memoryNodes.setColorAt(i,new THREE.Color(visible?col:0xffd18a));}
