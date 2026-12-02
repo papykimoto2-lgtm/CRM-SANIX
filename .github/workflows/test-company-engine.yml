@@ -112,6 +112,9 @@ jobs:
       - name: Test d'intégration — autopilote mémoire (validation automatique sur preuves)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/memoire_autopilote_test.sql
 
+      - name: Test d'intégration — manuel de procédures du CRM
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/manuel_crm_test.sql
+
       - name: Test d'intégration — alertes, SMS entrant et passerelle MCP
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_alertes_sms_mcp_test.sql
 
