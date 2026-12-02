@@ -87,6 +87,17 @@ function neutralize(v, max = 4e3) {
 
 // functions/_shared/llm.ts
 import Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
+
+// functions/_shared/llm_mesure.ts
+var len = (v) => typeof v === "string" ? v.length : JSON.stringify(v ?? "").length;
+function tailleSections(o) {
+  const premier = o.messages.length ? len(o.messages[0].content) : 0;
+  const total = o.messages.reduce((n, m) => n + len(m.content), 0);
+  return { systeme: o.system.length, outils: o.tools?.length ? JSON.stringify(o.tools).length : 0, nb_outils: o.tools?.length ?? 0, premier, suite: Math.max(0, total - premier), nb_messages: o.messages.length };
+}
+var entreeTotale = (u) => (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+
+// functions/_shared/llm.ts
 var PRICES = {
   "claude-opus-5-5": { in: 4, out: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { in: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5 },
@@ -190,12 +201,15 @@ async function callClaude(o) {
     prospect_id: o.prospectId ?? null,
     mission_id: o.missionId ?? null,
     // cache_lu / cache_ecrit : tokens d'entrée servis par le cache (tarif réduit) ou écrits dans le cache ; tokens_in ne compte que le plein tarif
+    // entree_total : taille réelle de l'entrée (plein tarif + cache) ; octets : caractères par section (système, outils, 1er message = contexte de mission, suite = tours et résultats d'outils)
     payload: {
       stop: message.stop_reason,
       model: message.model,
       effort: o.effort ?? "medium",
       cache_lu: message.usage.cache_read_input_tokens ?? 0,
-      cache_ecrit: message.usage.cache_creation_input_tokens ?? 0
+      cache_ecrit: message.usage.cache_creation_input_tokens ?? 0,
+      entree_total: entreeTotale(message.usage),
+      octets: tailleSections({ system: o.system, tools: o.tools, messages: o.messages })
     },
     tokens_in: message.usage.input_tokens,
     tokens_out: message.usage.output_tokens,
