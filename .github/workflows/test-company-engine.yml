@@ -106,7 +106,7 @@ jobs:
       - name: Test de continuité de mémoire — T1 à T7 et bout en bout (rappel réel → contexte du modèle)
         run: bash supabase/functions/tests/jarvis_continuite_e2e_test.sh
 
-      - name: Test d'intégration — connecteurs d'écriture (Agenda, Mobile Money : demandes, exécution, paiements)
+      - name: Test d'intégration — connecteurs d'écriture (Agenda, Mobile Money — demandes, exécution, paiements)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_ecriture_test.sql
 
       - name: Tests purs — Agenda, CinetPay et Jarvis (Node)
