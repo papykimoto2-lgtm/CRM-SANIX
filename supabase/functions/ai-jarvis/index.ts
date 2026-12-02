@@ -4,7 +4,7 @@ import { audit, cors, db, errMsg, HttpError, json, requireOperator } from "../_s
 import { BudgetError, callClaude, LlmKeyMissingError, ProviderBillingError, ProviderConfigurationError, ProviderQuotaError, TransientLlmError } from "../_shared/llm.ts";
 import type { WebHit } from "../_shared/recherche.ts";
 import { searchWithFallback } from "../_shared/recherche_claude.ts";
-import { buildContext, cleanHistory, fenetreTemporelle, groundedIn, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownIds, parseReply, rappelRefs, SYSTEM } from "../_shared/company/jarvis.ts";
+import { buildContext, cleanHistory, fenetreTemporelle, groundedIn, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownDemandeIds, knownIds, parseReply, rappelRefs, SYSTEM } from "../_shared/company/jarvis.ts";
 import { commissions, compta, FINANCE_LIMITES, knownFinanceIds, levee } from "../_shared/company/jarvis_finance.ts";
 
 
@@ -176,6 +176,10 @@ Deno.serve(async (req) => {
       p_exclure: !fil.error && Array.isArray(fil.data) ? (fil.data as { id: number }[]).map((x) => x.id) : [] });
     context.rappel = rappel.error ? { disponible: false } : rappel.data;
     if (rappel.error) console.warn("Jarvis : récupération des échanges indisponible", rappel.error.message);
+    // Demandes des agents en attente de décision (Agenda, Mobile Money) : chargées côté serveur, jamais fournies par le navigateur.
+    delete context.connecteurs;
+    const dem = await db().rpc("ai_connector_demandes_liste", { p_n: 10 });
+    if (!dem.error) context.connecteurs = { demandes: ((dem.data ?? []) as { statut: string }[]).filter((d) => d.statut === "en_attente").slice(0, 8) };
     const jctx = await db().rpc("ai_jarvis_contexte");
     context.president = jctx.error ? { disponible: false } : { disponible: true, ...(jctx.data as Record<string, unknown>) };
     if (jctx.error) console.warn("Jarvis : mémoire du président indisponible", jctx.error.message);
@@ -198,7 +202,7 @@ Deno.serve(async (req) => {
         label: "jarvis", system: SYSTEM, messages: msgs, model: "claude-sonnet-5-5", effort: "low", maxTokens: 2500,
         format: JARVIS_FORMAT as unknown as Record<string, unknown>,
       });
-      return parseReply(out.content.map((b) => (b.type === "text" ? b.text : "")).join(""), knownIds(context), knownCrmIds(context), knownFinanceIds(context.finance));
+      return parseReply(out.content.map((b) => (b.type === "text" ? b.text : "")).join(""), knownIds(context), knownCrmIds(context), knownFinanceIds(context.finance), knownDemandeIds(context));
     };
     let r = await ask(messages);
     // Recherche web par connecteur (une par demande) : résultats transmis comme DONNÉES, puis second tour ; mémoire apprise sourcée « à vérifier ».

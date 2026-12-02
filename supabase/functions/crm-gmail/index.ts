@@ -8,6 +8,7 @@
 import { cors, cronSecret, db, errMsg, HttpError, json, requireOperator, safeEqual } from "../_shared/core.ts";
 import { connectUrl, disconnect, GmailError, handleCallback, sendMail, syncReplies, verifierAdressesEnLot, type Deps } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
+import { agendaAutorise } from "../_shared/agenda.ts";
 
 const deps: Deps = await gmailDeps();
 
@@ -41,13 +42,13 @@ Deno.serve(async (req) => {
     const direction = op.role === "direction" || op.role === "admin";
 
     if (action === "status") {
-      const { data } = await db().from("crm_mail_account").select("email, status, last_error, connected_at").eq("id", 1).maybeSingle();
-      return json(req, { connecte: !!data && data.status === "connecte", email: data?.email ?? null, erreur: data?.last_error ?? null, peut_connecter: direction });
+      const { data } = await db().from("crm_mail_account").select("email, status, last_error, connected_at, scopes").eq("id", 1).maybeSingle();
+      return json(req, { connecte: !!data && data.status === "connecte", agenda: !!data && agendaAutorise(data.scopes), email: data?.email ?? null, erreur: data?.last_error ?? null, peut_connecter: direction });
     }
     if (action === "connect_url") {
       if (!direction) throw new HttpError(403, "Réservé à la direction");
       need("GOOGLE_CLIENT_ID"); need("GOOGLE_CLIENT_SECRET"); need("GMAIL_TOKEN_KEY");
-      return json(req, { url: await connectUrl(deps, op.user_id) });
+      return json(req, { url: await connectUrl(deps, op.user_id, body.agenda === true) });
     }
     if (action === "disconnect") {
       if (!direction) throw new HttpError(403, "Réservé à la direction");

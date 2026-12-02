@@ -31,6 +31,10 @@ const META: ToolMeta[] = [
   { name: "enrichir_prospect", kind: "connecteur", maxNiveau: 5, desc: "Chercher les coordonnées publiques d'un prospect sur son site (candidats non vérifiés, 3 par mission)" },
   { name: "rechercher_web", kind: "connecteur", maxNiveau: 5, desc: "Rechercher sur internet via le connecteur (titres, liens, extraits non fiables ; 6 par mission, plafond journalier)" },
   { name: "memoriser_recherche", kind: "connecteur", maxNiveau: 5, desc: "Mémoriser un fait appris du web avec son URL source (« à vérifier » ; 5 par mission)" },
+  { name: "consulter_agenda", kind: "connecteur", maxNiveau: 5, desc: "Créneaux libres de l'agenda Google de l'entreprise (lecture seule, heures ouvrées d'Abidjan)" },
+  { name: "proposer_rdv_agenda", kind: "connecteur", maxNiveau: 5, desc: "Proposer un rendez-vous dans l'agenda Google : n'est créé qu'après approbation de la direction" },
+  { name: "proposer_lien_paiement", kind: "connecteur", maxNiveau: 4, desc: "Proposer un lien de paiement Mobile Money (CinetPay) : n'est créé qu'après approbation de la direction" },
+  { name: "consulter_paiements", kind: "connecteur", maxNiveau: 5, desc: "Statut des paiements Mobile Money d'un client ou prospect (lecture seule)" },
   { name: "consulter_connecteurs", kind: "connecteur", maxNiveau: 3, desc: "État, plafonds et usage des connecteurs externes" },
   ...CRM_TOOL_NAMES.map((n): ToolMeta => ({
     name: n, kind: "crm", maxNiveau: 5,

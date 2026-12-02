@@ -72,6 +72,12 @@ function errMsg(e) {
   return e instanceof Error ? e.message : e && typeof e === "object" && "message" in e ? String(e.message) : String(e);
 }
 
+// functions/_shared/agenda.ts
+var SCOPE_AGENDA_EVENTS = "https://www.googleapis.com/auth/calendar.events";
+var SCOPE_AGENDA_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
+var SCOPES_AGENDA = SCOPE_AGENDA_EVENTS + " " + SCOPE_AGENDA_FREEBUSY;
+var agendaAutorise = (scopes) => String(scopes ?? "").includes(SCOPE_AGENDA_EVENTS) && String(scopes ?? "").includes(SCOPE_AGENDA_FREEBUSY);
+
 // functions/_shared/gmail.ts
 var SCOPE_LECTURE = "https://www.googleapis.com/auth/gmail.readonly";
 var GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send " + SCOPE_LECTURE;
@@ -268,13 +274,13 @@ async function formPost(d, url, form) {
   return d.fetch(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
 }
 var redirectUri = (d) => d.env("SUPABASE_URL").replace(/\/$/, "") + "/functions/v1/crm-gmail";
-async function connectUrl(d, uid) {
+async function connectUrl(d, uid, avecAgenda = false) {
   const state = await signState({ uid, exp: d.now().getTime() + 10 * 6e4 }, d.env("GMAIL_TOKEN_KEY"));
   const q = new URLSearchParams({
     client_id: d.env("GOOGLE_CLIENT_ID"),
     redirect_uri: redirectUri(d),
     response_type: "code",
-    scope: GMAIL_SCOPES,
+    scope: GMAIL_SCOPES + (avecAgenda ? " " + SCOPES_AGENDA : ""),
     access_type: "offline",
     prompt: "consent",
     state
@@ -632,15 +638,15 @@ Deno.serve(async (req) => {
     const op = await requireOperator(req);
     const direction = op.role === "direction" || op.role === "admin";
     if (action === "status") {
-      const { data } = await db().from("crm_mail_account").select("email, status, last_error, connected_at").eq("id", 1).maybeSingle();
-      return json(req, { connecte: !!data && data.status === "connecte", email: data?.email ?? null, erreur: data?.last_error ?? null, peut_connecter: direction });
+      const { data } = await db().from("crm_mail_account").select("email, status, last_error, connected_at, scopes").eq("id", 1).maybeSingle();
+      return json(req, { connecte: !!data && data.status === "connecte", agenda: !!data && agendaAutorise(data.scopes), email: data?.email ?? null, erreur: data?.last_error ?? null, peut_connecter: direction });
     }
     if (action === "connect_url") {
       if (!direction) throw new HttpError(403, "R\xE9serv\xE9 \xE0 la direction");
       need("GOOGLE_CLIENT_ID");
       need("GOOGLE_CLIENT_SECRET");
       need("GMAIL_TOKEN_KEY");
-      return json(req, { url: await connectUrl(deps, op.user_id) });
+      return json(req, { url: await connectUrl(deps, op.user_id, body.agenda === true) });
     }
     if (action === "disconnect") {
       if (!direction) throw new HttpError(403, "R\xE9serv\xE9 \xE0 la direction");
