@@ -1289,9 +1289,11 @@ function activityFor(tool, input) {
     case "lister_prospects":
     case "enregistrer_financeur":
     case "enrichir_prospect":
+    case "rechercher_web":
       return "recherche_prospects";
     case "get_prospect":
     case "lire_echanges_prospect":
+    case "memoriser_recherche":
     case "verifier_adresse":
     case "lister_financeurs":
     case "get_product":

@@ -48,6 +48,24 @@ begin
   v_ok := false; begin perform * from public.ai_connectors_etat(); exception when sqlstate '42501' then v_ok := true; end;
   if not v_ok then raise exception 'Un commercial ne doit pas lire l''état des connecteurs'; end if;
 
+  -- Mémoire apprise du web : sourcée, « à vérifier », plafonnée, niveau de preuve selon la source
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  r := public.ai_memoire_apprendre_web(v_agent, null, 'Le taux directeur de la BCEAO est publié sur son site officiel', 'https://www.bceao.int/fr/taux', array['veille']);
+  if not (r ->> 'ok')::boolean or (r ->> 'niveau_preuve')::int <> 4 and (r ->> 'niveau_preuve')::int <> 1 then raise exception 'Souvenir web attendu : %', r; end if;
+  if not exists (select 1 from public.ai_agent_memory where id = (r ->> 'id')::bigint and statut = 'a_verifier' and source = 'https://www.bceao.int/fr/taux' and 'recherche_web' = any(tags) and contenu like '[Web] %') then raise exception 'Souvenir web mal formé'; end if;
+  r := public.ai_memoire_apprendre_web(v_agent, null, 'Le taux directeur de la BCEAO est publié sur son site officiel', 'https://www.bceao.int/fr/taux', '{}');
+  if not coalesce((r ->> 'doublon')::boolean, false) then raise exception 'Doublon attendu'; end if;
+  r := public.ai_memoire_apprendre_web(v_agent, null, 'Discussion de forum sur les délais de livraison des pièces détachées', 'https://forum.exemple.com/t/1', '{}');
+  if (r ->> 'niveau_preuve')::int <> 6 then raise exception 'Un forum doit avoir le niveau de preuve 6 : %', r; end if;
+  v_ok := false; begin perform public.ai_memoire_apprendre_web(v_agent, null, 'Contenu suffisamment long pour passer le filtre', 'http://non-https.fr/x', '{}'); exception when others then v_ok := true; end;
+  if not v_ok then raise exception 'Une URL non https doit être refusée'; end if;
+  v_ok := false; begin perform public.ai_memoire_apprendre_web(v_agent, null, 'trop court', 'https://a.fr/x', '{}'); exception when others then v_ok := true; end;
+  if not v_ok then raise exception 'Un souvenir trop court doit être refusé'; end if;
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+  v_ok := false; begin perform public.ai_memoire_apprendre_web(v_agent, null, 'Contenu suffisamment long pour passer le filtre', 'https://a.fr/x', '{}'); exception when sqlstate '42501' then v_ok := true; end;
+  if not v_ok then raise exception 'Réservé au service_role'; end if;
+  if not exists (select 1 from public.ai_connectors where code = 'recherche_web' and statut = 'actif') then raise exception 'Connecteur recherche_web attendu'; end if;
+
   -- Attribution : le DG voit l'état des connecteurs
   if not exists (select 1 from public.ai_agents where code = 'sanix_ai_general_director' and 'consulter_connecteurs' = any(outils)) then raise exception 'Le DG doit disposer de consulter_connecteurs'; end if;
 end
