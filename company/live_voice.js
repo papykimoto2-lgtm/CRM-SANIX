@@ -388,6 +388,7 @@ export function initJarvis(A, stage) {
       for (const a of acts) {
         if (ACT[a.type]) ACT[a.type]();
         else if (a.type === "focus_agent") view()?.focus(a.agent_id);
+        else if (a.type === "memorise" && a.texte) { learn(a); }
         else if (a.type === "propose_instruction" && a.texte) props.push({ kind: "instruction", texte: a.texte });
         else if (a.type === "propose_mission" && a.agent_id && a.titre) props.push({ kind: "mission", agent_id: a.agent_id, titre: a.titre, description: a.description, priorite: a.priorite });
         else if (a.type?.startsWith("crm_")) props.push({ kind: "crm", a });
@@ -401,6 +402,8 @@ export function initJarvis(A, stage) {
       setOrb(listening ? "listen" : ""); say(reply); return reply;
     } catch (e) { llmDown = Date.now() + 45000; setOrb(listening ? "listen" : ""); setSt("Mode local : " + clip(e.message, 50)); return null; }
   }
+  // Apprentissage autonome : sans accord préalable, mais borné (serveur : ancré dans la demande, 2 par échange, 20 par jour), journalisé et réversible.
+  const learn = (a) => { try { Promise.resolve(A.sb.rpc("ai_jarvis_memoriser", { p_contenu: a.texte, p_categorie: a.categorie === "preference" || a.categorie === "decision" ? a.categorie : "fait", p_source: "auto" })).then((r) => { if (!r.error) memCache = null; }).catch(() => {}); } catch { /* mémoire indisponible */ } };
   function afterReply() { if (convo && !hands && SR && !listening && !pending_busy) { convo = false; setTimeout(() => { gotResult = false; convoNext = true; startRec(); }, 250); } }
   let pending_busy = false, convoNext = false;
   // Actions sensibles : confirmation forte (« je confirme »), jamais un simple « oui » ; l'action en attente expire au bout de 60 s.

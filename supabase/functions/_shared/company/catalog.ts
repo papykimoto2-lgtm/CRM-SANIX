@@ -29,6 +29,8 @@ const META: ToolMeta[] = [
   { name: "firecrawl_scrape", kind: "web", maxNiveau: 5, desc: "Lecture vérifiée d’une page HTTPS publique avec Firecrawl (8 pages maximum par mission)" },
   { name: "lire_echanges_prospect", kind: "connecteur", maxNiveau: 5, desc: "Lire l'historique des e-mails envoyés et des réponses d'un prospect (lecture seule, plafonnée)" },
   { name: "enrichir_prospect", kind: "connecteur", maxNiveau: 5, desc: "Chercher les coordonnées publiques d'un prospect sur son site (candidats non vérifiés, 3 par mission)" },
+  { name: "rechercher_web", kind: "connecteur", maxNiveau: 5, desc: "Rechercher sur internet via le connecteur (titres, liens, extraits non fiables ; 6 par mission, plafond journalier)" },
+  { name: "memoriser_recherche", kind: "connecteur", maxNiveau: 5, desc: "Mémoriser un fait appris du web avec son URL source (« à vérifier » ; 5 par mission)" },
   { name: "consulter_connecteurs", kind: "connecteur", maxNiveau: 3, desc: "État, plafonds et usage des connecteurs externes" },
   ...CRM_TOOL_NAMES.map((n): ToolMeta => ({
     name: n, kind: "crm", maxNiveau: 5,

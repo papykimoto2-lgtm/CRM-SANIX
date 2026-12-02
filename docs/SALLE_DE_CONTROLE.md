@@ -95,3 +95,9 @@ Jarvis peut transmettre des alertes et demandes de diagnostic internes au DG. Le
 - **Filtre d'écriture** : secrets refusés, e-mails et téléphones masqués (le CRM reste la source).
 - **Mémoire partagée par la direction** (choix assumé : mémoire « du président », lisible par `direction`/`admin`) : chaque écriture, oubli, restauration et revalidation journalise l'auteur (`par`).
 - **Compétences de Jarvis** : agent technique `jarvis` (suspendu : aucune mission, aucun coût) portant 5 compétences versionnées avec conditions d'utilisation : conseil de situation, pilotage de l'interface, écriture CRM confirmée, suivi financier en lecture, consignes au DG. Le journal `jarvis_execution` alimente `ai_skill_evaluations` (réussite technique, pas pertinence) ; conseil et pilotage restent « non évalués ».
+
+## Jarvis — apprentissage autonome (V5)
+Jarvis mémorise **seul, sans accord préalable**, ce que le président dit et qui restera utile (action `memorise`, 2 par échange au plus), puis l'annonce (« J'ai retenu : … »).
+- Garde-fous serveur : le souvenir doit être **ancré dans la demande du président** (≥ 60 % de ses mots) — jamais issu d'un prospect, d'un agent ou du web ; secrets refusés, e-mails/téléphones masqués ; **jamais de consigne durable** ; **20 apprentissages par jour** ; source `auto` journalisée (`jarvis_apprend`).
+- Visibles et réversibles : badge « 🤖 auto » dans l'onglet Mémoire, bouton « ✓ confirmer » (le souvenir devient celui du président) ou archivage. Jarvis les présente comme « appris automatiquement, à confirmer ».
+- L'oubli reste confirmé (« oublie… » + « oui »). Les agents apprennent déjà seuls (`memoriser`, leçons de mission) : leurs souvenirs restent « à vérifier » jusqu'à validation et sont utilisables sans elle.
