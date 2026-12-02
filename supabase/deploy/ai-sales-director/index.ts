@@ -1292,6 +1292,7 @@ function activityFor(tool, input) {
     case "rechercher_web":
       return "recherche_prospects";
     case "get_prospect":
+    case "rappeler_equipe":
     case "lire_echanges_prospect":
     case "memoriser_recherche":
     case "verifier_adresse":
