@@ -149,6 +149,29 @@ async function sendTemplate(d, op, i) {
   });
   return { id, wa_message_id: r.wamid };
 }
+async function sendText(d, op, i) {
+  const to = normPhone(i.to);
+  if (!to) throw new WaError(400, "Num\xE9ro WhatsApp invalide");
+  const text = String(i.text ?? "").trim();
+  if (!text || text.length > 4096) throw new WaError(400, "Message vide ou trop long (4 096 caract\xE8res maximum)");
+  const { token, phoneId } = exigerConfig(d);
+  const last = await d.store.lastInboundAt(to);
+  if (!last || d.now().getTime() - Date.parse(last) >= FENETRE_MS) throw new WaError(409, "La fen\xEAtre de 24 h est ferm\xE9e (le prospect n'a pas \xE9crit depuis plus de 24 h) : seul un mod\xE8le approuv\xE9 peut \xEAtre envoy\xE9");
+  await garde(d, to);
+  const base = { client_rid: i.client_rid ?? null, to_phone: to, kind: "text", template: null, body: text, sent_by: op.nom, sent_by_user: op.user_id, consent_by: null, wa_message_id: null, status: "envoye", error: null };
+  const r = await poster(d, phoneId, token, { messaging_product: "whatsapp", recipient_type: "individual", to, type: "text", text: { preview_url: false, body: text } });
+  if (!r.ok) {
+    await d.store.insertMessage({ ...base, status: "echec", error: r.message });
+    throw new WaError(r.status === 401 || r.status === 403 ? 409 : 502, "WhatsApp a refus\xE9 l'envoi : " + r.message);
+  }
+  const id = await d.store.insertMessage({ ...base, wa_message_id: r.wamid });
+  const sentAt = d.now().toISOString();
+  if (i.client_rid) await d.store.addInteraction(i.client_rid, { date: sentAt, type: "Message WhatsApp", note: "R\xE9ponse envoy\xE9e", ico: "\u{1F4AC}", source: "whatsapp" }).catch(() => {
+  });
+  await d.store.syncProspectOutbound?.(i.client_rid ?? null, to, sentAt).catch(() => {
+  });
+  return { id, wa_message_id: r.wamid };
+}
 
 // functions/_shared/wacrm_store.ts
 var store = {
@@ -231,6 +254,313 @@ var store = {
 };
 var deps = { fetch: (u, i) => fetch(u, { signal: AbortSignal.timeout(2e4), ...i }), now: () => /* @__PURE__ */ new Date(), env: (n) => Deno.env.get(n) ?? "", store };
 
+// functions/_shared/agenda.ts
+var SCOPE_AGENDA_EVENTS = "https://www.googleapis.com/auth/calendar.events";
+var SCOPE_AGENDA_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
+var SCOPES_AGENDA = SCOPE_AGENDA_EVENTS + " " + SCOPE_AGENDA_FREEBUSY;
+
+// functions/_shared/gmail.ts
+var SCOPE_LECTURE = "https://www.googleapis.com/auth/gmail.readonly";
+var GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send " + SCOPE_LECTURE;
+var LIMITE_PAR_JOUR2 = 100;
+var JOURS_ADRESSE_MORTE = 30;
+var GmailError = class extends Error {
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function b64url(data) {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromB64url(s) {
+  const t = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(t + "=".repeat((4 - t.length % 4) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+var std64 = (bytes) => {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+};
+async function aesKey(keyB64) {
+  const raw = fromB64url(keyB64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""));
+  if (raw.length !== 32) throw new GmailError(500, "GMAIL_TOKEN_KEY doit contenir 32 octets (base64)");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+async function decryptToken(enc, keyB64) {
+  const [v, iv, ct] = enc.split(".");
+  if (v !== "v1" || !iv || !ct) throw new GmailError(500, "Jeton illisible");
+  try {
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv) }, await aesKey(keyB64), fromB64url(ct)));
+  } catch {
+    throw new GmailError(500, "Jeton illisible : la cl\xE9 de chiffrement a chang\xE9, reconnectez Gmail");
+  }
+}
+var validEmail = (s) => /^[^@\s<>()",;:\\]+@[^@\s<>()",;:\\]+\.[^@\s<>()",;:\\]{2,}$/.test(s) && s.length <= 254;
+var headerSafe = (s) => !/[\r\n\0]/.test(s);
+function encodeWord(s) {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
+  const parts = [];
+  let cur = "";
+  for (const ch of s) {
+    if (new TextEncoder().encode(cur + ch).length > 42) {
+      parts.push(cur);
+      cur = "";
+    }
+    cur += ch;
+  }
+  if (cur) parts.push(cur);
+  return parts.map((p) => "=?UTF-8?B?" + std64(new TextEncoder().encode(p)) + "?=").join("\r\n ");
+}
+function buildMime(o) {
+  for (const v of [o.from, o.fromName ?? "", o.to, o.subject]) if (!headerSafe(v)) throw new GmailError(400, "Caract\xE8re interdit dans l'en-t\xEAte");
+  if (!validEmail(o.to)) throw new GmailError(400, "Adresse du destinataire invalide");
+  const name = o.fromName ? `"${encodeWord(o.fromName.replace(/["\\]/g, ""))}" <${o.from}>` : o.from;
+  const body = std64(new TextEncoder().encode(o.text.replace(/\r?\n/g, "\r\n"))).replace(/(.{76})/g, "$1\r\n");
+  return [`From: ${name}`, `To: ${o.to}`, `Subject: ${encodeWord(o.subject)}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", body].join("\r\n");
+}
+var MAX_MAIL_OCTETS = 20 * 1024 * 1024;
+function estDesinscription(texte) {
+  const t = String(texte ?? "").replace(/^[\s"'«»>*_-]+/, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return /^(stop\b|unsubscribe\b|desinscri|desabonn|ne plus recevoir|ne m'?envoyez plus|arretez\b|merci de ne plus)/.test(t);
+}
+async function formPost(d, url, form) {
+  return d.fetch(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+}
+async function accessToken(d) {
+  const acc = await d.store.getAccount();
+  if (!acc) throw new GmailError(409, "Gmail n'est pas connect\xE9");
+  const refresh = await decryptToken(acc.token_enc, d.env("GMAIL_TOKEN_KEY"));
+  const r = await formPost(d, "https://oauth2.googleapis.com/token", { client_id: d.env("GOOGLE_CLIENT_ID"), client_secret: d.env("GOOGLE_CLIENT_SECRET"), refresh_token: refresh, grant_type: "refresh_token" });
+  const t = await r.json().catch(() => ({}));
+  if (!r.ok || !t.access_token) {
+    if (t.error === "invalid_grant") {
+      await d.store.markAccountError("Acc\xE8s Gmail retir\xE9 ou expir\xE9 : reconnectez Gmail");
+      throw new GmailError(409, "Acc\xE8s Gmail retir\xE9 ou expir\xE9 : reconnectez Gmail");
+    }
+    throw new GmailError(502, "Google indisponible (" + (t.error || r.status) + ")");
+  }
+  if (acc.status !== "connecte") await d.store.markAccountError(null);
+  return { token: t.access_token, email: acc.email };
+}
+async function sendMail(d, op, i) {
+  const to = String(i.to ?? "").trim(), subject = String(i.subject ?? "").trim(), body = String(i.body ?? "");
+  if (!validEmail(to)) throw new GmailError(400, "Adresse du destinataire invalide");
+  if (!subject || subject.length > 300) throw new GmailError(400, "Objet vide ou trop long (300 caract\xE8res maximum)");
+  if (!body.trim() || body.length > 2e4) throw new GmailError(400, "Message vide ou trop long (20 000 caract\xE8res maximum)");
+  const jours = Math.min(60, Math.max(1, Math.round(Number(i.relance_jours) || 4)));
+  const now = d.now();
+  if (await d.store.countSentSince(new Date(now.getTime() - 24 * 36e5).toISOString()) >= LIMITE_PAR_JOUR2) throw new GmailError(429, `Plafond de ${LIMITE_PAR_JOUR2} e-mails par 24 h atteint`);
+  if (await d.store.recentDuplicate(to, subject, new Date(now.getTime() - 12e4).toISOString())) throw new GmailError(409, "Cet e-mail vient d\xE9j\xE0 d'\xEAtre envoy\xE9 \xE0 ce destinataire");
+  if (await d.store.recentBounce(to, new Date(now.getTime() - JOURS_ADRESSE_MORTE * 864e5).toISOString())) throw new GmailError(409, "Cette adresse a d\xE9j\xE0 renvoy\xE9 une erreur de distribution (adresse inexistante ou bo\xEEte pleine) : corrigez-la avant de r\xE9\xE9crire");
+  const { token, email } = await accessToken(d);
+  const fromName = String(i.from_name ?? "").replace(/[\r\n"\\]/g, " ").trim().slice(0, 80) || void 0;
+  const raw = b64url(buildMime({ from: email, fromName, to, subject, text: body }));
+  const base = {
+    client_rid: i.client_rid ?? null,
+    to_email: to,
+    subject,
+    body,
+    sent_by: op.nom,
+    sent_by_user: op.user_id,
+    gmail_message_id: null,
+    gmail_thread_id: null,
+    status: "envoye",
+    error: null,
+    replied_at: null,
+    reply_from: null,
+    relance_apres_jours: jours,
+    last_checked_at: null
+  };
+  const r = await d.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.id) {
+    const msg = String(j?.error?.message || r.status).slice(0, 300);
+    await d.store.insertMail({ ...base, status: "echec", error: msg });
+    throw new GmailError(r.status === 401 || r.status === 403 ? 409 : 502, "Gmail a refus\xE9 l'envoi : " + msg);
+  }
+  const id = await d.store.insertMail({ ...base, gmail_message_id: String(j.id), gmail_thread_id: j.threadId ? String(j.threadId) : null });
+  if (i.client_rid) await d.store.addInteraction(i.client_rid, { date: now.toISOString(), type: "E-mail envoy\xE9", note: subject + " \u2192 " + to, ico: "\u{1F4E7}", source: "gmail" }).catch(() => {
+  });
+  await d.store.syncProspectOutbound?.(i.client_rid ?? null, to, now.toISOString()).catch(() => {
+  });
+  return { id, thread_id: j.threadId ? String(j.threadId) : null };
+}
+
+// functions/_shared/gmail_store.ts
+var store2 = {
+  async getAccount() {
+    const { data } = await db().from("crm_mail_account").select("email, token_enc, status, scopes").eq("id", 1).maybeSingle();
+    return data ?? null;
+  },
+  async saveAccount(a) {
+    const { error } = await db().from("crm_mail_account").upsert({ id: 1, email: a.email, token_enc: a.token_enc, scopes: a.scopes, connected_by: a.connected_by, status: "connecte", last_error: null, connected_at: (/* @__PURE__ */ new Date()).toISOString(), updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+    if (error) throw new GmailError(500, "Enregistrement impossible : " + error.message);
+  },
+  async markAccountError(msg) {
+    await db().from("crm_mail_account").update({ status: msg ? "erreur" : "connecte", last_error: msg, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", 1);
+  },
+  async deleteAccount() {
+    await db().from("crm_mail_account").delete().eq("id", 1);
+  },
+  async insertMail(m) {
+    const { data, error } = await db().from("crm_mails").insert(m).select("id").single();
+    if (error) throw new GmailError(500, "Journal des e-mails indisponible : " + error.message);
+    return data.id;
+  },
+  async pendingMails(sinceIso, limit) {
+    const { data } = await db().from("crm_mails").select("*").eq("status", "envoye").not("gmail_thread_id", "is", null).gte("sent_at", sinceIso).order("last_checked_at", { ascending: true, nullsFirst: true }).limit(limit);
+    return data ?? [];
+  },
+  async updateMail(id, patch) {
+    await db().from("crm_mails").update(patch).eq("id", id);
+  },
+  async countSentSince(sinceIso) {
+    const { count } = await db().from("crm_mails").select("id", { count: "exact", head: true }).neq("status", "echec").gte("sent_at", sinceIso);
+    return count ?? 0;
+  },
+  async countSentBy(sentBy, sinceIso) {
+    const { count } = await db().from("crm_mails").select("id", { count: "exact", head: true }).eq("sent_by", sentBy).neq("status", "echec").gte("sent_at", sinceIso);
+    return count ?? 0;
+  },
+  async recentDuplicate(toEmail, subject, sinceIso) {
+    const { count } = await db().from("crm_mails").select("id", { count: "exact", head: true }).eq("to_email", toEmail).eq("subject", subject).neq("status", "echec").gte("sent_at", sinceIso);
+    return (count ?? 0) > 0;
+  },
+  async recentBounce(toEmail, sinceIso) {
+    const { count } = await db().from("crm_mails").select("id", { count: "exact", head: true }).eq("to_email", toEmail).eq("status", "echec").ilike("error", "%distribu%").gte("sent_at", sinceIso);
+    return (count ?? 0) > 0;
+  },
+  async saveReplies(mailId, replies) {
+    if (!replies.length) return;
+    const { error } = await db().from("crm_mail_replies").upsert(replies.map((r) => ({ mail_id: mailId, ...r })), { onConflict: "gmail_message_id", ignoreDuplicates: true });
+    if (error) throw new GmailError(500, "R\xE9ponses non enregistr\xE9es : " + error.message);
+  },
+  async repliedWithoutText(sinceIso, checkedBeforeIso, limit) {
+    const { data } = await db().from("crm_mails").select("*, crm_mail_replies(id)").eq("status", "repondu").not("gmail_thread_id", "is", null).gte("sent_at", sinceIso).order("sent_at", { ascending: false }).limit(200);
+    return (data ?? []).filter((m) => !(m.crm_mail_replies ?? []).length && (!m.last_checked_at || m.last_checked_at < checkedBeforeIso)).slice(0, limit).map(({ crm_mail_replies: _r, ...m }) => m);
+  },
+  async onProspectReply(m, textes) {
+    const q = db().from("ai_prospects").select("id, opt_out, relances_sans_reponse, stage");
+    const { data } = m.client_rid ? await q.eq("crm_rid", m.client_rid).limit(1) : await q.ilike("email", m.to_email.replace(/[\\%_]/g, "\\$&")).limit(1);
+    const p = data?.[0];
+    if (!p) return;
+    const quand = m.replied_at ?? (/* @__PURE__ */ new Date()).toISOString();
+    await db().from("ai_prospects").update({ last_inbound_at: quand, relances_sans_reponse: 0, email_statut: "verifiee", email_verifie_at: quand, email_verif_detail: "Le prospect a r\xE9pondu depuis cette adresse", ...p.stage === "premier_contact" && !p.opt_out && !(textes && textes.some((t) => estDesinscription(t))) ? { stage: "conversation" } : {} }).eq("id", p.id);
+    if (textes && !p.opt_out && textes.some((t) => estDesinscription(t))) {
+      await db().from("ai_prospects").update({ opt_out: true, opt_out_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", p.id);
+      await db().from("ai_actions").insert({ agent: "gmail", action: "desinscription_stop", prospect_id: p.id, ok: true, payload: { canal: "email" } });
+      if (m.client_rid) await store2.addInteraction(m.client_rid, { date: (/* @__PURE__ */ new Date()).toISOString(), type: "D\xE9sinscription (STOP)", note: "Le prospect demande de ne plus \xEAtre contact\xE9 : plus aucun message automatique", ico: "\u{1F6AB}", source: "gmail" }).catch(() => {
+      });
+    }
+  },
+  async adressesAVerifier(limite) {
+    const { data } = await db().from("ai_prospects").select("email").eq("email_statut", "inconnu").neq("email", "").not("email", "is", null).limit(limite);
+    return [...new Set((data ?? []).map((r) => String(r.email).trim()).filter(Boolean))];
+  },
+  async adresseStatut(email) {
+    const { data } = await db().from("ai_prospects").select("email_statut").ilike("email", email.replace(/[\\%_]/g, "\\$&")).limit(1);
+    return String(data?.[0]?.email_statut ?? "inconnu");
+  },
+  async marquerAdresse(email, statut, detail) {
+    const q = db().from("ai_prospects").update({ email_statut: statut, email_verifie_at: (/* @__PURE__ */ new Date()).toISOString(), email_verif_detail: detail.slice(0, 300) }).ilike("email", email.replace(/[\\%_]/g, "\\$&"));
+    await (statut === "invalide" ? q : q.neq("email_statut", "verifiee"));
+  },
+  async onBounce(m) {
+    await store2.marquerAdresse(m.to_email, "invalide", "Retour \xAB non distribu\xE9 \xBB de Gmail").catch(() => {
+    });
+    const q = db().from("ai_prospects").select("id");
+    const { data } = m.client_rid ? await q.eq("crm_rid", m.client_rid).limit(1) : await q.ilike("email", m.to_email.replace(/[\\%_]/g, "\\$&")).limit(1);
+    const p = data?.[0];
+    if (!p) return;
+    const { data: annulees } = await db().from("ai_followups").update({ statut: "annulee" }).eq("prospect_id", p.id).eq("statut", "planifiee").select("id");
+    if (annulees?.length) await db().from("ai_actions").insert({ agent: "gmail", action: "relances_annulees_adresse_invalide", prospect_id: p.id, ok: true, payload: { relances: annulees.length } });
+  },
+  async syncProspectOutbound(clientRid, email, at) {
+    let rows = [];
+    if (clientRid) {
+      const r = await db().from("ai_prospects").select("id,stage").eq("crm_rid", clientRid).limit(2);
+      rows = r.data ?? [];
+    }
+    if (rows.length === 0 && email) {
+      const safe = String(email).trim().replace(/[\\%_]/g, (c) => "\\" + c);
+      const r = await db().from("ai_prospects").select("id,stage").ilike("email", safe).limit(2);
+      rows = r.data ?? [];
+    }
+    if (rows.length !== 1) return;
+    const p = rows[0];
+    await db().from("ai_prospects").update({ last_outbound_at: at, ...["identifie", "enregistre", "qualifie"].includes(p.stage) ? { stage: "premier_contact" } : {} }).eq("id", p.id);
+  },
+  async addInteraction(clientRid, interaction) {
+    const { data } = await db().from("crm_records").select("rid").eq("entity", "clients").eq("rid", clientRid).is("deleted_at", null).maybeSingle();
+    if (!data) return;
+    await db().rpc("crm_put", { p_entity: "clients", p_rid: clientRid, p_patch: { interactions: [interaction] }, p_origin: "ia", p_actor: "gmail", p_protect: false, p_base: null, p_client_ts: null, p_natural: false });
+  }
+};
+async function tokenKey() {
+  const explicit = Deno.env.get("GMAIL_TOKEN_KEY");
+  if (explicit) return explicit;
+  const base = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!base) return "";
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(base + ":crm-gmail-token-key")));
+  let bin = "";
+  for (const b of h) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+var _deps = null;
+async function gmailDeps() {
+  if (!_deps) {
+    const key = await tokenKey();
+    _deps = { fetch: (u, i) => fetch(u, i), now: () => /* @__PURE__ */ new Date(), env: (n) => n === "GMAIL_TOKEN_KEY" ? key : Deno.env.get(n) ?? "", store: store2 };
+  }
+  return _deps;
+}
+
+// functions/_shared/facture_envoi.ts
+var MODELE_WA_FACTURE = "sanix_facture_envoi";
+var EMAIL = /^[^@\s<>()",;:\\]+@[^@\s<>()",;:\\]+\.[^@\s<>()",;:\\]{2,}$/;
+var fcfa = (n) => Math.round(n).toLocaleString("fr-FR").replace(/[  ]/g, " ") + " FCFA";
+var dateFr = (iso) => iso.split("-").reverse().join("/");
+var emailValide = (s) => typeof s === "string" && s.length <= 254 && EMAIL.test(s.trim());
+var telValide = (s) => /^[0-9]{8,15}$/.test(String(s ?? "").replace(/\D/g, ""));
+var lienFacture = (base, token) => `${base.replace(/\/$/, "")}/facture.html?t=${token}`;
+function canauxDisponibles(c) {
+  const r = [];
+  if (emailValide(c.email)) r.push("email");
+  if (c.whatsapp_consent === true && telValide(c.phone)) r.push("whatsapp");
+  return r;
+}
+function canalAuto(cfg, c) {
+  const d = canauxDisponibles(c);
+  if (cfg === "email") return d.includes("email") ? "email" : null;
+  if (cfg === "whatsapp") return d.includes("whatsapp") ? "whatsapp" : null;
+  return d.includes("email") ? "email" : d.includes("whatsapp") ? "whatsapp" : null;
+}
+function messageEmail(v) {
+  const retard = Date.parse(v.echeance + "T00:00:00Z") < Date.now();
+  return {
+    subject: `Facture ${v.numero} \u2014 SANIX AFRICA`,
+    body: `Bonjour ${v.nom},
+
+Veuillez trouver votre facture ${v.numero} d'un solde restant d\xFB de ${fcfa(v.reste)}, ${retard ? "\xE9chue depuis le" : "payable avant le"} ${dateFr(v.echeance)}.
+
+Consulter, imprimer ou enregistrer la facture en PDF :
+${v.lien}
+
+Pour tout r\xE8glement ou question, r\xE9pondez simplement \xE0 ce message.
+
+Cordialement,
+SANIX AFRICA \u2014 Comptabilit\xE9`
+  };
+}
+var varsWhatsapp = (v) => [v.nom, v.numero, fcfa(v.reste), dateFr(v.echeance), v.lien];
+var texteWhatsapp = (v) => `Bonjour ${v.nom}, voici votre facture ${v.numero} (solde restant : ${fcfa(v.reste)}, \xE9ch\xE9ance ${dateFr(v.echeance)}). Consultez-la et enregistrez-la en PDF ici : ${v.lien} \u2014 SANIX AFRICA.`;
+
 // functions/crm-recouvrement/index.ts
 var PALIERS = [15, 30, 45, 60, 90];
 var MODELES = {
@@ -247,7 +577,7 @@ var FR = {
   60: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} demeure impay\xE9e. Dans 30 jours, votre dossier pourra \xEAtre transmis au service contentieux pour recouvrement. Merci de r\xE9gulariser ou de convenir d'un \xE9ch\xE9ancier avant le ${v.prochaine}. SANIX AFRICA.`,
   90: (v) => `Bonjour ${v.nom}, dernier avis concernant la facture ${v.numero}, toujours impay\xE9e. Votre dossier est d\xE9sormais susceptible d'\xEAtre transmis au service contentieux pour examen d'une proc\xE9dure de recouvrement. Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative amiable. SANIX AFRICA.`
 };
-var fail = (req, e) => e instanceof HttpError || e instanceof WaError ? json(req, { error: e.message }, e.status) : (console.error("crm-recouvrement", errMsg(e)), json(req, { error: "Erreur interne" }, 500));
+var fail = (req, e) => e instanceof HttpError || e instanceof WaError || e instanceof GmailError ? json(req, { error: e.message }, e.status) : (console.error("crm-recouvrement", errMsg(e)), json(req, { error: "Erreur interne" }, 500));
 var clean = (v, n = 180) => String(v ?? "").trim().slice(0, n);
 var day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 async function listFactures() {
@@ -321,17 +651,109 @@ async function sendStage(f, palier, op) {
   await db().from("crm_recouvrement_factures").update({ dernier_palier: palier, prochaine_relance_at: next ? (/* @__PURE__ */ new Date(next + "T09:00:00Z")).toISOString() : null, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", f.id);
   return { ok: true, wa_message_id: result.wa_message_id, preview, next };
 }
+var BASE_OK = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/;
+async function baseLien(b) {
+  const { data: cfg } = await db().from("crm_recouvrement_config").select("lien_base").eq("id", 1).single();
+  if (b && BASE_OK.test(b) && b !== cfg?.lien_base) {
+    await db().from("crm_recouvrement_config").update({ lien_base: b, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", 1);
+    return b;
+  }
+  return cfg?.lien_base || Deno.env.get("APP_URL")?.replace(/\/$/, "") || "";
+}
+async function chargerFacture(id) {
+  const { data: f, error } = await db().from("crm_recouvrement_factures").select("*").eq("id", id).maybeSingle();
+  if (error || !f) throw new HttpError(404, "Facture introuvable.");
+  const { data: client } = await db().from("crm_records").select("rid,data").eq("entity", "clients").eq("rid", f.client_rid).is("deleted_at", null).maybeSingle();
+  return { f, client, contact: { email: String(client?.data?.email || ""), phone: String(f.whatsapp_phone || client?.data?.phone || ""), whatsapp_consent: f.whatsapp_consent === true } };
+}
+async function dernierLien(fid) {
+  const { data } = await db().from("crm_facture_liens").select("id,token,expire_at").eq("facture_id", fid).gt("expire_at", new Date(Date.now() + 7 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return data;
+}
+var msgVars = (f, client, url) => ({ nom: clean(client?.data?.nom || "Client", 100), numero: f.numero, reste: Number(f.montant_ttc) - Number(f.montant_regle), echeance: String(f.date_echeance), lien: url });
+async function preparerFacture(b, op) {
+  const { f, client, contact } = await chargerFacture(clean(b.facture_id, 60));
+  const html = String(b.html || "");
+  if (!/^<!DOCTYPE html>/i.test(html) || html.length < 1e3 || html.length > 8e5 || !html.includes(f.numero)) throw new HttpError(400, "Instantan\xE9 de facture invalide ou ne correspondant pas \xE0 la facture.");
+  const base = await baseLien(clean(b.base, 120));
+  if (!base) throw new HttpError(409, "Adresse publique du CRM inconnue : ouvrez le registre depuis l'adresse https du CRM.");
+  const { data: last } = await db().from("crm_facture_liens").select("id,token,html,expire_at").eq("facture_id", f.id).gt("expire_at", new Date(Date.now() + 7 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  let lien = last && last.html === html ? last : null;
+  if (!lien) {
+    const raw = crypto.getRandomValues(new Uint8Array(24));
+    const token = [...raw].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const { data, error } = await db().from("crm_facture_liens").insert({ facture_id: f.id, token, html, cree_par: op?.user_id ?? null }).select("id,token,expire_at").single();
+    if (error) throw new Error(error.message);
+    lien = data;
+  }
+  const url = lienFacture(base, lien.token), v = msgVars(f, client, url);
+  return { lien_id: lien.id, url, canaux: canauxDisponibles(contact), email: { to: contact.email, ...messageEmail(v) }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
+}
+async function envoyerFacture(factureId, canal, mode, op) {
+  const { f, client, contact } = await chargerFacture(factureId);
+  if (!["impayee", "partielle"].includes(f.statut)) throw new HttpError(409, "Cette facture n'est plus \xE0 r\xE9gler : rien \xE0 envoyer.");
+  if (!canauxDisponibles(contact).includes(canal)) throw new HttpError(409, canal === "email" ? "Aucune adresse e-mail valide sur la fiche client." : "WhatsApp : num\xE9ro valide et consentement du client requis.");
+  const lien = await dernierLien(f.id);
+  if (!lien) throw new HttpError(409, "Aucun instantan\xE9 valide de la facture : ouvrez le registre pour le g\xE9n\xE9rer.");
+  const base = await baseLien();
+  if (!base) throw new HttpError(409, "Adresse publique du CRM inconnue.");
+  const url = lienFacture(base, lien.token), v = msgVars(f, client, url), dest = canal === "email" ? contact.email.trim() : normPhone(contact.phone);
+  const actor = { user_id: op?.user_id ?? null, nom: op?.nom || "Envoi automatique des factures" };
+  try {
+    if (canal === "email") {
+      const m = messageEmail(v);
+      await sendMail(await gmailDeps(), actor, { client_rid: f.client_rid, to: dest, subject: m.subject, body: m.body, from_name: "SANIX AFRICA", relance_jours: 7 });
+    } else {
+      const last = await deps.store.lastInboundAt(dest);
+      if (op?.user_id && last && Date.now() - Date.parse(last) < FENETRE_MS) await sendText(deps, { user_id: op.user_id, nom: actor.nom }, { client_rid: f.client_rid, to: dest, text: texteWhatsapp(v) });
+      else await sendTemplate(deps, actor, { client_rid: f.client_rid, to: dest, template: MODELE_WA_FACTURE, lang: "fr", params: varsWhatsapp(v), preview: texteWhatsapp(v), consent: true });
+    }
+  } catch (e) {
+    await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lien.id, canal, mode, destinataire: dest, statut: "echec", erreur: errMsg(e).slice(0, 300), envoye_par: op?.user_id ?? null });
+    throw e;
+  }
+  await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lien.id, canal, mode, destinataire: dest, statut: "envoye", envoye_par: op?.user_id ?? null });
+  return { ok: true, canal, destinataire: dest };
+}
+async function envoiAutoFactures(canalCfg) {
+  let envoyees = 0, ignorees = 0, erreurs = 0;
+  const { data } = await db().rpc("crm_facture_a_envoyer", { p_n: 10 });
+  for (const r of data ?? []) {
+    try {
+      const { contact } = await chargerFacture(r.facture_id);
+      const canal = canalAuto(canalCfg, contact);
+      if (!canal) {
+        ignorees++;
+        continue;
+      }
+      await envoyerFacture(r.facture_id, canal, "automatique", null);
+      envoyees++;
+    } catch (e) {
+      erreurs++;
+      console.error("envoi facture auto", r.facture_id, errMsg(e));
+    }
+  }
+  return { factures_envoyees: envoyees, factures_ignorees: ignorees, factures_erreurs: erreurs };
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   if (req.method !== "POST") return json(req, { error: "M\xE9thode non autoris\xE9e" }, 405);
   try {
     const b = await req.json().catch(() => ({})), action = String(b.action || "");
+    if (action === "facture_publique") {
+      const { data, error } = await db().rpc("crm_facture_lien_lire", { p_token: clean(b.token, 60) });
+      if (error) throw new Error(error.message);
+      if (!data) throw new HttpError(404, "Lien invalide ou expir\xE9.");
+      return json(req, data);
+    }
     if (action === "run_due") {
       const expected = await cronSecret();
       if (!expected || !safeEqual(req.headers.get("x-cron-secret") || "", expected)) throw new HttpError(401, "Secret planificateur invalide.");
-      const { data: cfg } = await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi").eq("id", 1).single();
-      if (!cfg?.actif || cfg.mode_envoi !== "automatique") return json(req, { ok: true, statut: "pause", sent: 0, skipped: 0, errors: 0 });
-      if ((/* @__PURE__ */ new Date()).getUTCHours() < Number(cfg.heure_envoi || 9) || (/* @__PURE__ */ new Date()).getUTCHours() >= Number(cfg.heure_envoi || 9) + 8) return json(req, { ok: true, statut: "hors_horaire", sent: 0, skipped: 0, errors: 0 });
+      const { data: cfg } = await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi,facture_auto,facture_canal").eq("id", 1).single();
+      const h = (/* @__PURE__ */ new Date()).getUTCHours(), debut = Number(cfg?.heure_envoi || 9);
+      if (h < debut || h >= debut + 8) return json(req, { ok: true, statut: "hors_horaire", sent: 0, skipped: 0, errors: 0 });
+      const auto = cfg?.facture_auto === true ? await envoiAutoFactures(cfg.facture_canal || "email") : { factures_envoyees: 0, factures_ignorees: 0, factures_erreurs: 0 };
+      if (!cfg?.actif || cfg.mode_envoi !== "automatique") return json(req, { ok: true, statut: "pause", sent: 0, skipped: 0, errors: 0, ...auto });
       const rows = await listFactures();
       let sent = 0, skipped = 0, errors = 0;
       for (const f of rows) {
@@ -347,7 +769,7 @@ Deno.serve(async (req) => {
           console.error("relance facture", f.id, errMsg(e));
         }
       }
-      return json(req, { ok: true, sent, skipped, errors });
+      return json(req, { ok: true, sent, skipped, errors, ...auto });
     }
     const op = await requireOperator(req);
     if (!["direction", "admin"].includes(op.role)) throw new HttpError(403, "Acc\xE8s au recouvrement r\xE9serv\xE9 \xE0 la Direction et \xE0 l administration.");
@@ -355,6 +777,11 @@ Deno.serve(async (req) => {
       const patch = {};
       if (typeof b.actif === "boolean") patch.actif = b.actif;
       if (["validation", "automatique"].includes(String(b.mode_envoi))) patch.mode_envoi = b.mode_envoi;
+      if (["email", "whatsapp", "email_puis_whatsapp"].includes(String(b.facture_canal))) patch.facture_canal = b.facture_canal;
+      if (typeof b.facture_auto === "boolean") {
+        if (b.facture_auto && !await baseLien(clean(b.base, 120))) throw new HttpError(409, "Adresse publique du CRM inconnue : activez depuis l'adresse https du CRM.");
+        patch.facture_auto = b.facture_auto;
+      }
       if (b.update === true) {
         const { data: data2, error: error2 } = await db().from("crm_recouvrement_config").update({ ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", 1).select("*").single();
         if (error2) throw new Error(error2.message);
@@ -366,10 +793,24 @@ Deno.serve(async (req) => {
     }
     if (action === "list") {
       const factures = await listFactures();
+      const ids = factures.map((x) => x.id);
+      const [lk, ev] = ids.length ? await Promise.all([db().from("crm_facture_liens").select("facture_id").in("facture_id", ids).gt("expire_at", new Date(Date.now() + 7 * 864e5).toISOString()), db().from("crm_facture_envois").select("facture_id,canal,mode,statut,created_at").in("facture_id", ids).order("created_at", { ascending: false }).limit(500)]) : [{ data: [] }, { data: [] }];
+      const avecLien = new Set((lk.data ?? []).map((x) => x.facture_id));
+      const dernier = /* @__PURE__ */ new Map();
+      for (const e of ev.data ?? []) if (!dernier.has(e.facture_id)) dernier.set(e.facture_id, e);
+      for (const x of factures) {
+        x.a_lien = avecLien.has(x.id);
+        x.dernier_envoi = dernier.get(x.id) ?? null;
+      }
       const { data: rows, error } = await db().from("crm_records").select("rid,data").eq("entity", "clients").is("deleted_at", null).order("updated_at", { ascending: false }).limit(1500);
       if (error) throw new Error(error.message);
       const clients = (rows ?? []).map((x) => ({ rid: x.rid, nom: String(x.data?.nom || ""), phone: String(x.data?.phone || ""), email: String(x.data?.email || "") })).filter((x) => x.nom);
       return json(req, { factures, clients });
+    }
+    if (action === "invoice_prepare") return json(req, await preparerFacture(b, op));
+    if (action === "invoice_send") {
+      if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
+      return json(req, await envoyerFacture(clean(b.facture_id, 60), b.canal, "manuel", op));
     }
     if (action === "create") return json(req, { facture: await createFacture(b, op) });
     if (action === "payment") return json(req, { facture: await payment(b, op) });

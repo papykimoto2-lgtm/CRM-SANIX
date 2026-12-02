@@ -1,0 +1,22 @@
+// Règles d'envoi des factures. node supabase/functions/tests/facture_envoi_node_test.cjs (après bundle esbuild : voir en-tête de run)
+const m = require(process.argv[2] || "/tmp/jt/facture_envoi.cjs");
+const ok = (c, msg) => { if (!c) throw new Error("ÉCHEC : " + msg); console.log("  ✓ " + msg); };
+const plein = { email: "client@exemple.ci", phone: "+225 07 00 00 00 00", whatsapp_consent: true };
+ok(m.canauxDisponibles(plein).join() === "email,whatsapp", "e-mail et WhatsApp disponibles quand tout est renseigné");
+ok(m.canauxDisponibles({ ...plein, whatsapp_consent: false }).join() === "email", "WhatsApp exclu sans consentement");
+ok(m.canauxDisponibles({ email: "pas-un-mail", phone: "123", whatsapp_consent: true }).length === 0, "adresse et numéro invalides : aucun canal");
+ok(m.canauxDisponibles({ email: "a@b.c" }).length === 0, "adresse sans domaine valide refusée");
+ok(m.canalAuto("email", { phone: "22507000000", whatsapp_consent: true }) === null, "auto e-mail sans adresse : rien n'est envoyé");
+ok(m.canalAuto("whatsapp", plein) === "whatsapp", "auto WhatsApp");
+ok(m.canalAuto("email_puis_whatsapp", plein) === "email", "e-mail prioritaire");
+ok(m.canalAuto("email_puis_whatsapp", { phone: "22507000000", whatsapp_consent: true }) === "whatsapp", "repli sur WhatsApp");
+const v = { nom: "Zahara", numero: "SA-FAC-2026-004", reste: 1234567, echeance: "2026-11-19", lien: m.lienFacture("https://crm.exemple.ci/", "ab".repeat(24)) };
+ok(v.lien === "https://crm.exemple.ci/facture.html?t=" + "ab".repeat(24), "lien sans double barre");
+const e = m.messageEmail(v);
+ok(e.subject.includes("SA-FAC-2026-004") && e.body.includes("1 234 567 FCFA") && e.body.includes("19/11/2026") && e.body.includes(v.lien), "e-mail : numéro, solde, échéance, lien");
+ok(/échue depuis le/.test(e.body), "e-mail : mention d'échéance dépassée");
+ok(/payable avant le/.test(m.messageEmail({ ...v, echeance: "2999-01-01" }).body), "e-mail : échéance à venir");
+const w = m.varsWhatsapp(v);
+ok(w.length === 5 && w[0] === "Zahara" && w[2] === "1 234 567 FCFA" && w[4] === v.lien && !w.some((x) => /[\n\t]/.test(x)), "WhatsApp : 5 variables sans retour à la ligne");
+ok(m.texteWhatsapp(v).includes(v.lien) && m.MODELE_WA_FACTURE === "sanix_facture_envoi", "WhatsApp : texte et modèle");
+console.log("\nEnvoi des factures (règles) : TOUT EST OK");

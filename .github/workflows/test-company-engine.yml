@@ -121,6 +121,9 @@ jobs:
       - name: Test d'intégration — relance automatique des e-mails (sélection, exclusions, réglages)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/relance_auto_test.sql
 
+      - name: Test d'intégration — envoi des factures (lien par jeton, sélection automatique, droits)
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/facture_envoi_test.sql
+
       - name: Test d'intégration — masquage des données sensibles (cartes, IBAN, clés)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/masquage_sensible_test.sql
 

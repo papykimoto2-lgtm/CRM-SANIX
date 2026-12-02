@@ -1,7 +1,10 @@
 // SANIX CRM — facturation et recouvrement préventif.
 import { cors, errMsg, HttpError, json, requireOperator, db, cronSecret, safeEqual } from "../_shared/core.ts";
-import { sendTemplate, WaError } from "../_shared/wacrm.ts";
+import { sendTemplate, sendText, normPhone, FENETRE_MS, WaError } from "../_shared/wacrm.ts";
 import { deps } from "../_shared/wacrm_store.ts";
+import { GmailError, sendMail } from "../_shared/gmail.ts";
+import { gmailDeps } from "../_shared/gmail_store.ts";
+import { canalAuto, canauxDisponibles, lienFacture, messageEmail, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
 
 const PALIERS = [15,30,45,60,90] as const;
 const MODELES: Record<number,string> = {
@@ -15,7 +18,7 @@ const FR: Record<number,(v:any)=>string> = {
   60:v=>`Bonjour ${v.nom}, votre facture ${v.numero} demeure impayée. Dans 30 jours, votre dossier pourra être transmis au service contentieux pour recouvrement. Merci de régulariser ou de convenir d'un échéancier avant le ${v.prochaine}. SANIX AFRICA.`,
   90:v=>`Bonjour ${v.nom}, dernier avis concernant la facture ${v.numero}, toujours impayée. Votre dossier est désormais susceptible d'être transmis au service contentieux pour examen d'une procédure de recouvrement. Contactez immédiatement notre Direction pour une dernière tentative amiable. SANIX AFRICA.`
 };
-const fail=(req:Request,e:unknown)=>e instanceof HttpError||e instanceof WaError?json(req,{error:e.message},e.status):(console.error("crm-recouvrement",errMsg(e)),json(req,{error:"Erreur interne"},500));
+const fail=(req:Request,e:unknown)=>e instanceof HttpError||e instanceof WaError||e instanceof GmailError?json(req,{error:e.message},e.status):(console.error("crm-recouvrement",errMsg(e)),json(req,{error:"Erreur interne"},500));
 const clean=(v:unknown,n=180)=>String(v??"").trim().slice(0,n);
 const day=(n:number)=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
 
@@ -78,16 +81,98 @@ async function sendStage(f:any,palier:number,op:any){
  await db().from("crm_recouvrement_factures").update({dernier_palier:palier,prochaine_relance_at:next?new Date(next+"T09:00:00Z").toISOString():null,updated_at:new Date().toISOString()}).eq("id",f.id);
  return {ok:true,wa_message_id:result.wa_message_id,preview,next};
 }
+
+// ───────────── Envoi de la facture au client (e-mail / WhatsApp) ─────────────
+const BASE_OK=/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/;
+async function baseLien(b?:string){
+ const {data:cfg}=await db().from("crm_recouvrement_config").select("lien_base").eq("id",1).single();
+ if(b&&BASE_OK.test(b)&&b!==cfg?.lien_base){await db().from("crm_recouvrement_config").update({lien_base:b,updated_at:new Date().toISOString()}).eq("id",1);return b;}
+ return cfg?.lien_base||Deno.env.get("APP_URL")?.replace(/\/$/,"")||"";
+}
+async function chargerFacture(id:string){
+ const {data:f,error}=await db().from("crm_recouvrement_factures").select("*").eq("id",id).maybeSingle();
+ if(error||!f) throw new HttpError(404,"Facture introuvable.");
+ const {data:client}=await db().from("crm_records").select("rid,data").eq("entity","clients").eq("rid",f.client_rid).is("deleted_at",null).maybeSingle();
+ return {f,client,contact:{email:String(client?.data?.email||""),phone:String(f.whatsapp_phone||client?.data?.phone||""),whatsapp_consent:f.whatsapp_consent===true}};
+}
+async function dernierLien(fid:string){
+ const {data}=await db().from("crm_facture_liens").select("id,token,expire_at").eq("facture_id",fid).gt("expire_at",new Date(Date.now()+7*864e5).toISOString()).order("created_at",{ascending:false}).limit(1).maybeSingle();
+ return data as {id:string;token:string;expire_at:string}|null;
+}
+const msgVars=(f:any,client:any,url:string)=>({nom:clean(client?.data?.nom||"Client",100),numero:f.numero,reste:Number(f.montant_ttc)-Number(f.montant_regle),echeance:String(f.date_echeance),lien:url});
+/** Enregistre l'instantané de la facture émise (réutilise le lien existant si le contenu est identique : un lien déjà envoyé reste valable). */
+async function preparerFacture(b:any,op:any){
+ const {f,client,contact}=await chargerFacture(clean(b.facture_id,60));
+ const html=String(b.html||"");
+ if(!/^<!DOCTYPE html>/i.test(html)||html.length<1000||html.length>800000||!html.includes(f.numero)) throw new HttpError(400,"Instantané de facture invalide ou ne correspondant pas à la facture.");
+ const base=await baseLien(clean(b.base,120));
+ if(!base) throw new HttpError(409,"Adresse publique du CRM inconnue : ouvrez le registre depuis l'adresse https du CRM.");
+ const {data:last}=await db().from("crm_facture_liens").select("id,token,html,expire_at").eq("facture_id",f.id).gt("expire_at",new Date(Date.now()+7*864e5).toISOString()).order("created_at",{ascending:false}).limit(1).maybeSingle();
+ let lien=last&&last.html===html?last:null;
+ if(!lien){
+  const raw=crypto.getRandomValues(new Uint8Array(24)); const token=[...raw].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const {data,error}=await db().from("crm_facture_liens").insert({facture_id:f.id,token,html,cree_par:op?.user_id??null}).select("id,token,expire_at").single();
+  if(error) throw new Error(error.message); lien=data as any;
+ }
+ const url=lienFacture(base,lien!.token), v=msgVars(f,client,url);
+ return {lien_id:lien!.id,url,canaux:canauxDisponibles(contact),email:{to:contact.email,...messageEmail(v)},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
+}
+/** Envoie le lien de la facture par le canal choisi ; journalise toujours (envoyé ou échec). */
+async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automatique",op:any){
+ const {f,client,contact}=await chargerFacture(factureId);
+ if(!["impayee","partielle"].includes(f.statut)) throw new HttpError(409,"Cette facture n'est plus à régler : rien à envoyer.");
+ if(!canauxDisponibles(contact).includes(canal)) throw new HttpError(409,canal==="email"?"Aucune adresse e-mail valide sur la fiche client.":"WhatsApp : numéro valide et consentement du client requis.");
+ const lien=await dernierLien(f.id); if(!lien) throw new HttpError(409,"Aucun instantané valide de la facture : ouvrez le registre pour le générer.");
+ const base=await baseLien(); if(!base) throw new HttpError(409,"Adresse publique du CRM inconnue.");
+ const url=lienFacture(base,lien.token), v=msgVars(f,client,url), dest=canal==="email"?contact.email.trim():normPhone(contact.phone);
+ const actor={user_id:op?.user_id??null,nom:op?.nom||"Envoi automatique des factures"};
+ try{
+  if(canal==="email"){
+   const m=messageEmail(v);
+   await sendMail(await gmailDeps(),actor,{client_rid:f.client_rid,to:dest,subject:m.subject,body:m.body,from_name:"SANIX AFRICA",relance_jours:7});
+  }else{
+   const last=await deps.store.lastInboundAt(dest);
+   if(op?.user_id&&last&&Date.now()-Date.parse(last)<FENETRE_MS) await sendText(deps,{user_id:op.user_id,nom:actor.nom},{client_rid:f.client_rid,to:dest,text:texteWhatsapp(v)});
+   else await sendTemplate(deps,actor,{client_rid:f.client_rid,to:dest,template:MODELE_WA_FACTURE,lang:"fr",params:varsWhatsapp(v),preview:texteWhatsapp(v),consent:true});
+  }
+ }catch(e){
+  await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lien.id,canal,mode,destinataire:dest,statut:"echec",erreur:errMsg(e).slice(0,300),envoye_par:op?.user_id??null});
+  throw e;
+ }
+ await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lien.id,canal,mode,destinataire:dest,statut:"envoye",envoye_par:op?.user_id??null});
+ return {ok:true,canal,destinataire:dest};
+}
+/** Passage automatique : factures impayées avec instantané, jamais envoyées, selon le canal configuré. */
+async function envoiAutoFactures(canalCfg:CanalCfg){
+ let envoyees=0,ignorees=0,erreurs=0;
+ const {data}=await db().rpc("crm_facture_a_envoyer",{p_n:10});
+ for(const r of (data??[]) as {facture_id:string}[]){
+  try{
+   const {contact}=await chargerFacture(r.facture_id); const canal=canalAuto(canalCfg,contact);
+   if(!canal){ignorees++;continue;}
+   await envoyerFacture(r.facture_id,canal,"automatique",null); envoyees++;
+  }catch(e){erreurs++;console.error("envoi facture auto",r.facture_id,errMsg(e));}
+ }
+ return {factures_envoyees:envoyees,factures_ignorees:ignorees,factures_erreurs:erreurs};
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS") return new Response(null,{headers:cors(req)});
  if(req.method!=="POST") return json(req,{error:"Méthode non autorisée"},405);
  try{
   const b=await req.json().catch(()=>({})) as Record<string,any>, action=String(b.action||"");
+  if(action==="facture_publique"){
+   const {data,error}=await db().rpc("crm_facture_lien_lire",{p_token:clean(b.token,60)});
+   if(error) throw new Error(error.message);
+   if(!data) throw new HttpError(404,"Lien invalide ou expiré.");
+   return json(req,data);
+  }
   if(action==="run_due"){
    const expected=await cronSecret(); if(!expected||!safeEqual(req.headers.get("x-cron-secret")||"",expected)) throw new HttpError(401,"Secret planificateur invalide.");
-   const {data:cfg}=await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi").eq("id",1).single();
-   if(!cfg?.actif||cfg.mode_envoi!=="automatique") return json(req,{ok:true,statut:"pause",sent:0,skipped:0,errors:0});
-   if(new Date().getUTCHours()<Number(cfg.heure_envoi||9)||new Date().getUTCHours()>=Number(cfg.heure_envoi||9)+8) return json(req,{ok:true,statut:"hors_horaire",sent:0,skipped:0,errors:0});
+   const {data:cfg}=await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi,facture_auto,facture_canal").eq("id",1).single();
+   const h=new Date().getUTCHours(), debut=Number(cfg?.heure_envoi||9);
+   if(h<debut||h>=debut+8) return json(req,{ok:true,statut:"hors_horaire",sent:0,skipped:0,errors:0});
+   const auto=cfg?.facture_auto===true?await envoiAutoFactures((cfg.facture_canal||"email") as CanalCfg):{factures_envoyees:0,factures_ignorees:0,factures_erreurs:0};
+   if(!cfg?.actif||cfg.mode_envoi!=="automatique") return json(req,{ok:true,statut:"pause",sent:0,skipped:0,errors:0,...auto});
    const rows=await listFactures(); let sent=0,skipped=0,errors=0;
    for(const f of rows){
     if(!["impayee","partielle"].includes(f.statut)||f.montant_regle>=f.montant_ttc) continue;
@@ -96,7 +181,7 @@ Deno.serve(async req=>{
     if(!palier) continue;
     try{await sendStage(f,palier,null);sent++;}catch(e){errors++;console.error("relance facture",f.id,errMsg(e));}
    }
-   return json(req,{ok:true,sent,skipped,errors});
+   return json(req,{ok:true,sent,skipped,errors,...auto});
   }
   const op=await requireOperator(req);
   if(!["direction","admin"].includes(op.role)) throw new HttpError(403,"Accès au recouvrement réservé à la Direction et à l administration.");
@@ -104,6 +189,11 @@ Deno.serve(async req=>{
    const patch:any={};
    if(typeof b.actif==="boolean") patch.actif=b.actif;
    if(["validation","automatique"].includes(String(b.mode_envoi))) patch.mode_envoi=b.mode_envoi;
+   if(["email","whatsapp","email_puis_whatsapp"].includes(String(b.facture_canal))) patch.facture_canal=b.facture_canal;
+   if(typeof b.facture_auto==="boolean"){
+    if(b.facture_auto&&!(await baseLien(clean(b.base,120)))) throw new HttpError(409,"Adresse publique du CRM inconnue : activez depuis l'adresse https du CRM.");
+    patch.facture_auto=b.facture_auto;
+   }
    if(b.update===true){
     const {data,error}=await db().from("crm_recouvrement_config").update({...patch,updated_at:new Date().toISOString()}).eq("id",1).select("*").single();
     if(error) throw new Error(error.message); return json(req,{config:data});
@@ -113,10 +203,20 @@ Deno.serve(async req=>{
   }
   if(action==="list"){
    const factures=await listFactures();
+   const ids=factures.map((x:any)=>x.id);
+   const [lk,ev]=ids.length?await Promise.all([db().from("crm_facture_liens").select("facture_id").in("facture_id",ids).gt("expire_at",new Date(Date.now()+7*864e5).toISOString()),db().from("crm_facture_envois").select("facture_id,canal,mode,statut,created_at").in("facture_id",ids).order("created_at",{ascending:false}).limit(500)]):[{data:[]},{data:[]}];
+   const avecLien=new Set((lk.data??[]).map((x:any)=>x.facture_id)); const dernier=new Map<string,any>();
+   for(const e of (ev.data??[]) as any[]) if(!dernier.has(e.facture_id)) dernier.set(e.facture_id,e);
+   for(const x of factures as any[]){x.a_lien=avecLien.has(x.id);x.dernier_envoi=dernier.get(x.id)??null;}
    const {data:rows,error}=await db().from("crm_records").select("rid,data").eq("entity","clients").is("deleted_at",null).order("updated_at",{ascending:false}).limit(1500);
    if(error) throw new Error(error.message);
    const clients=(rows??[]).map((x:any)=>({rid:x.rid,nom:String(x.data?.nom||""),phone:String(x.data?.phone||""),email:String(x.data?.email||"")})).filter((x:any)=>x.nom);
    return json(req,{factures,clients});
+  }
+  if(action==="invoice_prepare") return json(req,await preparerFacture(b,op));
+  if(action==="invoice_send"){
+   if(!["email","whatsapp"].includes(String(b.canal))) throw new HttpError(400,"Canal inconnu.");
+   return json(req,await envoyerFacture(clean(b.facture_id,60),b.canal as Canal,"manuel",op));
   }
   if(action==="create") return json(req,{facture:await createFacture(b,op)});
   if(action==="payment") return json(req,{facture:await payment(b,op)});
