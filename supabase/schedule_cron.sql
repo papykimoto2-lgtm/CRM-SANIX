@@ -63,5 +63,8 @@ select cron.schedule('ai-alertes-flush', '* * * * *', $$
     timeout_milliseconds := 30000)
 $$);
 
+-- Autopilote mémoire : validation, revalidation et archivage automatiques des souvenirs (chaque nuit, 02 h 30 UTC = heure d'Abidjan).
+select cron.schedule('ai-memoire-autopilote', '30 2 * * *', 'select public.ai_memoire_autopilote()');
+
 select jobname as "tâche planifiée", schedule as "cadence", active as "active"
   from cron.job where jobname like 'ai-%' or jobname like 'crm-%' order by jobname;
