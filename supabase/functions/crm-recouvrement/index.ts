@@ -57,6 +57,10 @@ async function payment(b:any,op:any){
 }
 async function sendStage(f:any,palier:number,op:any){
  if(!PALIERS.includes(palier as any)) throw new HttpError(400,"Palier inconnu.");
+ const {data:existing}=await db().from("crm_recouvrement_relances").select("id,statut").eq("facture_id",f.id).eq("palier",palier).maybeSingle();
+ if(existing && ["envoye","remis","lu","prepare"].includes(existing.statut)) throw new HttpError(409,"Ce préavis a déjà été préparé ou envoyé pour cette facture.");
+ const {data:reservation,error:reserveError}=await db().from("crm_recouvrement_relances").upsert({facture_id:f.id,palier,canal:"whatsapp",modele:MODELES[palier],contenu:"Préparation de l'envoi",statut:"prepare",envoye_par:op?.user_id||null},{onConflict:"facture_id,palier"}).select("id").single();
+ if(reserveError) throw new Error(reserveError.message);
  if(!f.whatsapp_consent||!f.whatsapp_phone) throw new HttpError(409,"Consentement WhatsApp ou numéro manquant.");
  const {data:client}=await db().from("crm_records").select("rid,data").eq("entity","clients").eq("rid",f.client_rid).is("deleted_at",null).maybeSingle();
  if(!client) throw new HttpError(404,"Fiche client introuvable.");
@@ -64,8 +68,14 @@ async function sendStage(f:any,palier:number,op:any){
  const next=palier===90?null:day((palier===60?30:15));
  const vars=[nom,f.numero,String(reste),next||""].filter(Boolean);
  const preview=FR[palier]({nom,numero:f.numero,reste:reste.toLocaleString("fr-FR"),prochaine:next||"immédiatement"});
- const result=await sendTemplate(deps,{user_id:op?.user_id||"",nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
- const {error}=await db().from("crm_recouvrement_relances").upsert({facture_id:f.id,palier,canal:"whatsapp",modele:MODELES[palier],contenu:preview,statut:"envoye",wa_message_id:result.wa_message_id,date_prochaine_etape:next,envoye_par:op?.user_id||null,sent_at:new Date().toISOString()},{onConflict:"facture_id,palier"});
+ let result:any;
+ try {
+  result=await sendTemplate(deps,{user_id:op?.user_id||"",nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
+ } catch(e) {
+  await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e),contenu:preview}).eq("id",reservation.id);
+  throw e;
+ }
+ const {error}=await db().from("crm_recouvrement_relances").update({contenu:preview,statut:"envoye",wa_message_id:result.wa_message_id,date_prochaine_etape:next,envoye_par:op?.user_id||null,sent_at:new Date().toISOString()}).eq("id",reservation.id);
  if(error) throw new Error(error.message);
  await db().from("crm_recouvrement_factures").update({dernier_palier:palier,prochaine_relance_at:next?new Date(next+"T09:00:00Z").toISOString():null,updated_at:new Date().toISOString()}).eq("id",f.id);
  return {ok:true,wa_message_id:result.wa_message_id,preview,next};
@@ -88,7 +98,13 @@ Deno.serve(async req=>{
    return json(req,{ok:true,sent,skipped,errors});
   }
   const op=await requireOperator(req);
-  if(action==="list") return json(req,{factures:await listFactures()});
+  if(action==="list"){
+   const factures=await listFactures();
+   const {data:rows,error}=await db().from("crm_records").select("rid,data").eq("entity","clients").is("deleted_at",null).order("updated_at",{ascending:false}).limit(1500);
+   if(error) throw new Error(error.message);
+   const clients=(rows??[]).map((x:any)=>({rid:x.rid,nom:String(x.data?.nom||""),phone:String(x.data?.phone||""),email:String(x.data?.email||"")})).filter((x:any)=>x.nom);
+   return json(req,{factures,clients});
+  }
   if(action==="create") return json(req,{facture:await createFacture(b,op)});
   if(action==="payment") return json(req,{facture:await payment(b,op)});
   if(action==="send_stage"){
