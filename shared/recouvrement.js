@@ -5,7 +5,7 @@
  var esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  var money=n=>Math.round(Number(n)||0).toLocaleString('fr-FR')+' FCFA';
  var today=()=>new Date().toISOString().slice(0,10);
- function config(){return G.SB_CONFIG&&G.SB_CONFIG.url&&G.SB_CONFIG.key?G.SB_CONFIG:null;}
+ function config(){return typeof SB_CONFIG!=='undefined'&&SB_CONFIG&&SB_CONFIG.url&&SB_CONFIG.key?SB_CONFIG:null;}
  function session(){try{var s=JSON.parse(sessionStorage.getItem('sanix_ais_session')||'null');return s&&s.exp>Date.now()+15000?s:null;}catch(e){return null;}}
  async function api(action,payload){
   var c=config(),s=session(); if(!c||!s) throw new Error('Session CRM/Supabase absente. Reconnectez-vous puis réessayez.');
@@ -32,6 +32,11 @@
     <div class="stat-card orange"><div class="stat-icon">⏳</div><div class="stat-val">${rows.length}</div><div class="stat-label">Factures non réglées</div></div>
     <div class="stat-card red"><div class="stat-icon">⚠️</div><div class="stat-val">${money(lateSum)}</div><div class="stat-label">Solde en retard</div></div>
     <div class="stat-card teal"><div class="stat-icon">💰</div><div class="stat-val">${money(total)}</div><div class="stat-label">Solde total restant</div></div>
+   </div>
+   <div class="card" style="margin-bottom:16px">
+    <div class="card-header"><span class="card-title">Automatisation des relances</span><span class="badge ${state.config.actif&&state.config.mode_envoi==='automatique'?'badge-success':'badge-warning'}">${state.config.actif&&state.config.mode_envoi==='automatique'?'Automatique actif':'En validation manuelle'}</span></div>
+    <p class="muted text-sm" style="margin-bottom:12px">Les envois automatiques sont désactivés par défaut. Activez-les seulement après approbation des cinq modèles WhatsApp Meta et vérification du consentement client.</p>
+    <button class="btn ${state.config.actif&&state.config.mode_envoi==='automatique'?'btn-danger':'btn-primary'}" onclick="recouvrementToggleAuto()">${state.config.actif&&state.config.mode_envoi==='automatique'?'⏸ Mettre en pause':'▶ Activer les relances automatiques'}</button>
    </div>
    <div class="card" style="margin-bottom:16px">
     <div class="card-header"><span class="card-title">Échéancier des préavis</span><span class="muted text-sm">Jours après échéance de facture</span></div>
