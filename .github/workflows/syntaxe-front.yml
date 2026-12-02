@@ -7,6 +7,9 @@ on:
     paths:
       - "company/**"
       - "shared/**"
+      - "supabase/functions/**"
+      - "supabase/config.toml"
+      - "supabase/migrations/**"
       - "tests/esm_syntaxe_test.js"
       - ".github/workflows/syntaxe-front.yml"
 
@@ -24,3 +27,5 @@ jobs:
           node-version: "22"
       - name: Vérifier la syntaxe de tous les modules et scripts du front
         run: node tests/esm_syntaxe_test.js
+      - name: Compiler la fonction Edge de recouvrement
+        run: npx --yes esbuild@0.24.0 supabase/functions/crm-recouvrement/index.ts --bundle --format=esm --platform=neutral --target=esnext --external:'npm:*' --outfile=/tmp/crm-recouvrement.js
