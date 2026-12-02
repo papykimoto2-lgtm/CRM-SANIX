@@ -95,25 +95,54 @@ export function createMemoryBrain3D(host){
   return brainSurfacePoint(n,side,.03);
  }
  // Agents positionnés sur la surface corticale, avec une voie dédiée vers l'hippocampe.
- const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[],memRows=[],memSide=[],memPos=[],agentSig="",lost=false,lifecycle={};
+ const agentGroup=new THREE.Group();brain.add(agentGroup);let agentMeshes=[],flowParticles=[],flows=[],flowTex=null,flowPoints=null,flowPts=null,flowCols=null,flowCount=0,lastTw=0,memBase=[],memRows=[],memSide=[],memPos=[],agentSig="",lost=false,lifecycle={};
 // Faisceaux neuronaux : agent→hippocampe, agent→souvenirs, agent↔agent (communications réelles).
  const bundleGroup=new THREE.Group();brain.add(bundleGroup);
  const bundleVisible={hippocampe:true,souvenirs:true,communications:true};
  let agentPos=new Map();
  const arcPoints=(p,q,lift,n=14)=>{const mid=p.clone().add(q).multiplyScalar(.5),c=mid.clone().add(mid.clone().normalize().multiplyScalar(lift)),pts=[];for(let i=0;i<=n;i++){const t=i/n,u=1-t;pts.push(new THREE.Vector3(u*u*p.x+2*u*t*c.x+t*t*q.x,u*u*p.y+2*u*t*c.y+t*t*q.y,u*u*p.z+2*u*t*c.z+t*t*q.z));}return pts;};
  const addSegs=(arr,pts,color)=>{for(let i=0;i<pts.length-1;i++){arr.pos.push(pts[i].x,pts[i].y,pts[i].z,pts[i+1].x,pts[i+1].y,pts[i+1].z);if(color)arr.col.push(color.r,color.g,color.b,color.r,color.g,color.b);}};
+ // Flux vivant : impulsions lumineuses (avec traîne) qui parcourent les faisceaux ; la cadence suit l'activité réelle (agents actifs, hippocampe).
+ const sampleAt=(pts,u)=>{const f=clamp(u,0,1)*(pts.length-1),i=Math.min(pts.length-2,Math.floor(f)),a=pts[i],b=pts[i+1],k=f-i;return [a.x+(b.x-a.x)*k,a.y+(b.y-a.y)*k,a.z+(b.z-a.z)*k];};
+ function addFlow(kind,pts,color,count,speed){for(let k=0;k<count&&flows.length<320;k++)flows.push({kind,pts,color:new THREE.Color(color),speed,phase:(k/count+Math.random()*.15)%1});}
+ function buildFlowPoints(){
+  if(flowPoints){brain.remove(flowPoints);flowPoints.geometry.dispose();flowPoints.material.dispose();flowPoints=null;}
+  flowCount=flows.length*3;if(!flowCount)return;
+  const g=new THREE.BufferGeometry();flowPts=new Float32Array(flowCount*3);flowCols=new Float32Array(flowCount*3);
+  g.setAttribute("position",new THREE.BufferAttribute(flowPts,3).setUsage(THREE.DynamicDrawUsage));g.setAttribute("color",new THREE.BufferAttribute(flowCols,3).setUsage(THREE.DynamicDrawUsage));
+  if(!flowTex){const c=document.createElement("canvas");c.width=c.height=48;const x=c.getContext("2d"),gr=x.createRadialGradient(24,24,0,24,24,24);gr.addColorStop(0,"rgba(255,255,255,1)");gr.addColorStop(.35,"rgba(255,255,255,.55)");gr.addColorStop(1,"rgba(255,255,255,0)");x.fillStyle=gr;x.fillRect(0,0,48,48);flowTex=new THREE.CanvasTexture(c);}
+  flowPoints=new THREE.Points(g,new THREE.PointsMaterial({size:.3,map:flowTex,vertexColors:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:true}));flowPoints.frustumCulled=false;brain.add(flowPoints);
+ }
+ function animateFlows(now){
+  if(!flowPoints)return;const boost=1+hippoState.level*1.4;let o=0;
+  for(const f of flows){const vis=bundleVisible[f.kind]!==false,u=(f.phase+now*.001*f.speed*boost)%1,fade=vis?Math.sin(Math.PI*u):0;
+   for(let k=0;k<3;k++){const p=sampleAt(f.pts,(u-k*.045+1)%1),w=fade*(1-k*.33)*(k===0?1.2:1);flowPts[o]=p[0];flowPts[o+1]=p[1];flowPts[o+2]=p[2];flowCols[o]=f.color.r*w;flowCols[o+1]=f.color.g*w;flowCols[o+2]=f.color.b*w;o+=3;}}
+  flowPoints.geometry.attributes.position.needsUpdate=true;flowPoints.geometry.attributes.color.needsUpdate=true;
+ }
+ // Neurones qui s'allument par éclats (phases décalées) et respiration des agents ; faisceaux qui scintillent.
+ function twinkle(now){
+  const n=memoryNodes.count;if(n&&now-lastTw>=40){lastTw=now;
+   for(let i=0;i<n;i++){const ph=(i*.6180339)%1,s=Math.max(0,Math.sin(now*.0016*(.7+ph*.8)+ph*TAU)),e=Math.pow(s,10);
+    dummy.position.copy(memPos[i]);dummy.scale.setScalar((memBase[i]||1)*(1+.55*e));dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);
+    dummy.scale.setScalar((memBase[i]||1)*(1+1.1*e));dummy.updateMatrix();memoryHalos.setMatrixAt(i,dummy.matrix);}
+   memoryNodes.instanceMatrix.needsUpdate=true;memoryHalos.instanceMatrix.needsUpdate=true;}
+  for(const m of agentMeshes){const act=m.agent?.etat==="actif"||m.agent?.etat==="en_cours",b=.5+.5*Math.sin(now*(act?.0065:.0028)+m.idx*1.7);m.halo.scale.setScalar(1+(act?.5:.22)*b);m.halo.material.opacity=.16+(act?.26:.1)*b;}
+  for(const l of bundleGroup.children){const mat=l.material;if(mat.userData.base===undefined)mat.userData.base=mat.opacity;mat.opacity=mat.userData.base*(.8+.2*Math.sin(now*.0024+(l.userData.kind==="souvenirs"?1.3:l.userData.kind==="communications"?2.6:0)));}
+ }
  function rebuildBundles(links){
+  flows=[];
   for(let i=bundleGroup.children.length-1;i>=0;i--){const o=bundleGroup.children[i];bundleGroup.remove(o);o.geometry?.dispose?.();o.material?.dispose?.();}
   const mk=(kind,arr,mat)=>{if(!arr.pos.length){mat.dispose();return;}const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(arr.pos,3));if(arr.col.length)g.setAttribute("color",new THREE.Float32BufferAttribute(arr.col,3));const l=new THREE.LineSegments(g,mat);l.userData.kind=kind;l.visible=bundleVisible[kind];l.frustumCulled=false;bundleGroup.add(l);};
-  const A={pos:[],col:[]};for(const m of agentMeshes)addSegs(A,m.curve.getPoints(14));
+  const A={pos:[],col:[]};for(const m of agentMeshes){const pts=m.curve.getPoints(14);addSegs(A,pts);const act=m.agent?.etat==="actif"||m.agent?.etat==="en_cours";addFlow("hippocampe",pts,0xffc36d,act?3:1,act?.5:.22);}
   mk("hippocampe",A,new THREE.LineBasicMaterial({color:0xffc36d,transparent:true,opacity:.38,depthWrite:false}));
   const B={pos:[],col:[]},per=new Map();
-  memRows.forEach((m,i)=>{if(m.agent_id==null)return;const key=String(m.agent_id),p=agentPos.get(key);if(!p||!memPos[i])return;const n=per.get(key)||0;if(n>=6)return;per.set(key,n+1);addSegs(B,arcPoints(p,memPos[i],.35),new THREE.Color(memColor(m)));});
+  memRows.forEach((m,i)=>{if(m.agent_id==null)return;const key=String(m.agent_id),p=agentPos.get(key);if(!p||!memPos[i])return;const n=per.get(key)||0;if(n>=6)return;per.set(key,n+1);{const pts=arcPoints(p,memPos[i],.35);addSegs(B,pts,new THREE.Color(memColor(m)));addFlow("souvenirs",pts,memColor(m),1,.26);}});
   mk("souvenirs",B,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:.62,depthWrite:false}));
   const C={pos:[],col:[]},C2={pos:[],col:[]};
-  for(const l of (Array.isArray(links)?links:[]).slice(0,60)){const p=agentPos.get(String(l.de)),q=agentPos.get(String(l.vers));if(!p||!q||String(l.de)===String(l.vers))continue;addSegs(Number(l.n)>=3?C2:C,arcPoints(p,q,.55));}
+  for(const l of (Array.isArray(links)?links:[]).slice(0,60)){const p=agentPos.get(String(l.de)),q=agentPos.get(String(l.vers));if(!p||!q||String(l.de)===String(l.vers))continue;{const pts=arcPoints(p,q,.55);addSegs(Number(l.n)>=3?C2:C,pts);addFlow("communications",pts,Number(l.n)>=3?0xffffff:0x7ee7ff,Math.min(4,1+Math.ceil(Number(l.n)||1)/2|0),.45);}}
   mk("communications",C,new THREE.LineBasicMaterial({color:0x7ee7ff,transparent:true,opacity:.5,depthWrite:false}));
   mk("communications",C2,new THREE.LineBasicMaterial({color:0xe6fbff,transparent:true,opacity:.85,depthWrite:false}));
+  buildFlowPoints();
  }
  function update(data={}){
   const memories=Array.isArray(data)?data:(data.memories||[]),agents=Array.isArray(data.agents)?data.agents:[],assignments=Array.isArray(data.skillAssignments)?data.skillAssignments:[],evaluations=Array.isArray(data.skillEvaluations)?data.skillEvaluations:[],evaluationAccess=data.skillEvaluationsAvailable!==false;
@@ -145,16 +174,14 @@ export function createMemoryBrain3D(host){
    // Aucun faisceau statique : une impulsion lumineuse discrète matérialise ponctuellement l'échange.
    const target=new THREE.Vector3(side*.57,-.48,-.18),mid=p.clone().lerp(target,.5);mid.z+=.24;
    const curve=new THREE.CatmullRomCurve3([p.clone(),mid,target]);
-   const pulse=new THREE.Mesh(new THREE.SphereGeometry(.027,10,8),new THREE.MeshBasicMaterial({color:0xffd18a}));
-   agentGroup.add(pulse);flowParticles.push({mesh:pulse,curve,offset:i*.17});
-   agentPos.set(String(a.id),p.clone());agentMeshes.push({mesh:marker,curve,label,agent:a,side,skills:ownSkills.length,evaluations:ownScores.length,score:meanScore});
+   agentPos.set(String(a.id),p.clone());agentMeshes.push({mesh:marker,halo,idx:i,curve,label,agent:a,side,skills:ownSkills.length,evaluations:ownScores.length,score:meanScore});
   });
   }
   const rows=memories.slice(0,MEM_MAX);memRows=rows;memSide=rows.map(memSideOf);
   const counters={"-1":0,"1":0},totals={"-1":memSide.filter(v=>v<0).length,"1":memSide.filter(v=>v>0).length};
   memPos=rows.map((m,i)=>memoryCortexPosition(counters[memSide[i]]++,totals[memSide[i]],memSide[i]));
   memoryNodes.count=memoryHalos.count=rows.length;
-  rows.forEach((m,i)=>{const sc=.8+(Number(m.importance)||3)*.1,c=new THREE.Color(memColor(m));dummy.position.copy(memPos[i]);dummy.scale.setScalar(sc);dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);memoryHalos.setMatrixAt(i,dummy.matrix);memoryNodes.setColorAt(i,c);memoryHalos.setColorAt(i,c);});
+  rows.forEach((m,i)=>{const sc=.8+(Number(m.importance)||3)*.1,c=new THREE.Color(memColor(m));memBase[i]=sc;dummy.position.copy(memPos[i]);dummy.scale.setScalar(sc);dummy.updateMatrix();memoryNodes.setMatrixAt(i,dummy.matrix);memoryHalos.setMatrixAt(i,dummy.matrix);memoryNodes.setColorAt(i,c);memoryHalos.setColorAt(i,c);});
   for(const im of [memoryNodes,memoryHalos]){im.instanceMatrix.needsUpdate=true;if(im.instanceColor)im.instanceColor.needsUpdate=true;}
   rebuildBundles(data.links);
  }
@@ -184,7 +211,7 @@ export function createMemoryBrain3D(host){
  const ROTATION_PERIOD_MS=45000;
  function resize(){const r=host.getBoundingClientRect(),w=Math.max(1,r.width),h=Math.max(1,r.height);hostH=h;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
  function applyCamera(){const c=cameraSource?.()||{x:0,y:0,scale:1};zoomLevel=clamp(Number(c.scale)||1,.55,8);const upp=2*11.8*Math.tan(17*Math.PI/180)/hostH;brain.position.set((Number(c.x)||0)*upp,-(Number(c.y)||0)*upp,0);camera.position.z=11.8/Math.sqrt(zoomLevel);camera.lookAt(0,-.08,0);const inside=smooth(1.25,2.25,zoomLevel);cortexMats.forEach(m=>{m.opacity=.43*(1-inside*.72);m.depthWrite=inside<.55;});}
- function frame(now){if(!active||disposed||lost)return;const dt=Math.min(64,now-(last||now));last=now;if(autoRotate&&now>=pauseUntil)yaw=(yaw+dt*TAU/ROTATION_PERIOD_MS)%TAU;brain.rotation.set(pitch,yaw,0,"YXZ");applyCamera();const t=now*.00022;if(!reduceMotion)flowParticles.forEach(p=>{const u=(t*.22+p.offset)%1;p.mesh.position.copy(p.curve.getPoint(u));});
+ function frame(now){if(!active||disposed||lost)return;const dt=Math.min(64,now-(last||now));last=now;if(autoRotate&&now>=pauseUntil)yaw=(yaw+dt*TAU/ROTATION_PERIOD_MS)%TAU;brain.rotation.set(pitch,yaw,0,"YXZ");applyCamera();const t=now*.00022;if(!reduceMotion){animateFlows(now);twinkle(now);}
   hippoState.level+=(hippoState.target-hippoState.level)*Math.min(1,dt/600);
   {const L=hippoState.level,beat=reduceMotion?.5:.5+.5*Math.sin(now*.003*(.6+L*1.8));
    for(const h of hippocampi){h.userData.mat.emissiveIntensity=.24+L*(.35+.55*beat);h.userData.glow.material.opacity=.075+L*.14*beat;h.scale.setScalar(1+.035*L*beat);}

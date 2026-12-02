@@ -1298,7 +1298,7 @@ function renderBrainLegend(active) {
   el.innerHTML = '<h4>SOUVENIRS · POINTS SUR LE CORTEX</h4>' + dot("#34D399", "Validé") + dot("#FBBF24", "À vérifier · propre à un agent") + dot("#A78BFA", "Partagé") + '<small>Taille = importance</small>' +
     '<h4>AGENTS</h4>' + dot("#35E5C0", "Au travail") + dot("#62D9FF", "Disponible") + '<small>Anneau = score moyen des compétences</small>' + ring("#35D89A", "≥ 80") + ring("#50B9FF", "60 à 79") + ring("#FFBD62", "< 60 à renforcer") + ring("#7893AD", "Non évalué") +
     '<h4>HÉMISPHÈRES</h4><div class="bl-row"><span><b>Gauche</b> : exécution et opérations<br><b>Droit</b> : stratégie et intelligence</span></div>' + '<h4>HIPPOCAMPE · MÉMOIRE COLLECTIVE</h4><div id="bl-hippo"></div><small>Pulse = activité réelle ; un anneau part à chaque nouveau souvenir</small>' +
-    '<h4>FAISCEAUX NEURONAUX</h4>' + bundle("hippocampe", "#FFC36D", "Agent → hippocampe") + bundle("souvenirs", "#A78BFA", "Agent → ses souvenirs") + bundle("communications", "#7EE7FF", "Échanges entre agents") + '<small>Blanc = 3 échanges ou plus</small>';
+    '<h4>FAISCEAUX NEURONAUX</h4>' + bundle("hippocampe", "#FFC36D", "Agent → hippocampe") + bundle("souvenirs", "#A78BFA", "Agent → ses souvenirs") + bundle("communications", "#7EE7FF", "Échanges entre agents") + '<small>Blanc = 3 échanges ou plus. Les points lumineux qui filent sont des impulsions : plus vite quand les agents sont actifs ou que la mémoire travaille.</small>';
   el.addEventListener("change", (ev) => { const c = ev.target.closest("[data-bundle]"); if (c) memoryBrain3d?.setBundleVisible(c.dataset.bundle, c.checked); });
 }
 function syncMemoryBrain3D() {
