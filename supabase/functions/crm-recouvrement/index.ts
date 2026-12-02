@@ -87,6 +87,9 @@ Deno.serve(async req=>{
   const b=await req.json().catch(()=>({})) as Record<string,any>, action=String(b.action||"");
   if(action==="run_due"){
    const expected=await cronSecret(); if(!expected||!safeEqual(req.headers.get("x-cron-secret")||"",expected)) throw new HttpError(401,"Secret planificateur invalide.");
+   const {data:cfg}=await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi").eq("id",1).single();
+   if(!cfg?.actif||cfg.mode_envoi!=="automatique") return json(req,{ok:true,statut:"pause",sent:0,skipped:0,errors:0});
+   if(new Date().getUTCHours()<Number(cfg.heure_envoi||9)||new Date().getUTCHours()>=Number(cfg.heure_envoi||9)+8) return json(req,{ok:true,statut:"hors_horaire",sent:0,skipped:0,errors:0});
    const rows=await listFactures(); let sent=0,skipped=0,errors=0;
    for(const f of rows){
     if(!["impayee","partielle"].includes(f.statut)||f.montant_regle>=f.montant_ttc) continue;
@@ -98,6 +101,17 @@ Deno.serve(async req=>{
    return json(req,{ok:true,sent,skipped,errors});
   }
   const op=await requireOperator(req);
+  if(action==="config"){
+   const patch:any={};
+   if(typeof b.actif==="boolean") patch.actif=b.actif;
+   if(["validation","automatique"].includes(String(b.mode_envoi))) patch.mode_envoi=b.mode_envoi;
+   if(b.update===true){
+    const {data,error}=await db().from("crm_recouvrement_config").update({...patch,updated_at:new Date().toISOString()}).eq("id",1).select("*").single();
+    if(error) throw new Error(error.message); return json(req,{config:data});
+   }
+   const {data,error}=await db().from("crm_recouvrement_config").select("*").eq("id",1).single();
+   if(error) throw new Error(error.message); return json(req,{config:data});
+  }
   if(action==="list"){
    const factures=await listFactures();
    const {data:rows,error}=await db().from("crm_records").select("rid,data").eq("entity","clients").is("deleted_at",null).order("updated_at",{ascending:false}).limit(1500);
