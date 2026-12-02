@@ -753,11 +753,7 @@ async function preparerFacture(b, op) {
   const em = messageEmail(v, Date.now(), await premierEnvoi(f.id));
   return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), contact: { email: contact.email, phone: contact.phone, consent: contact.whatsapp_consent }, email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
 }
-var premierEnvoi = async (fid) => {
-  const { count } = await db().from("crm_facture_envois").select("id", { count: "exact", head: true }).eq("facture_id", fid).eq("statut", "envoye");
-  return (count ?? 0) === 0;
-};
-async function envoyerFacture(factureId, canal, mode, op) {
+async function composer(factureId, canal) {
   const { f, client, contact } = await chargerFacture(factureId);
   if (!["impayee", "partielle"].includes(f.statut)) throw new HttpError(409, "Cette facture n'est plus \xE0 r\xE9gler : rien \xE0 envoyer.");
   if (!canauxDisponibles(contact).includes(canal)) throw new HttpError(409, canal === "email" ? "Aucune adresse e-mail valide sur la fiche client." : "WhatsApp : num\xE9ro valide et consentement du client requis.");
@@ -765,26 +761,59 @@ async function envoyerFacture(factureId, canal, mode, op) {
   if (!lien) throw new HttpError(409, "Aucun instantan\xE9 valide de la facture : ouvrez le registre pour le g\xE9n\xE9rer.");
   const base = await baseLien();
   if (!base) throw new HttpError(409, "Adresse publique du CRM inconnue.");
-  const url = lienFacture(base, lien.token), v = msgVars(f, client, url), dest = canal === "email" ? contact.email.trim() : normPhone(contact.phone);
+  const v = msgVars(f, client, lienFacture(base, lien.token)), dest = canal === "email" ? contact.email.trim() : normPhone(contact.phone);
+  const msg = canal === "email" ? (() => {
+    const m = messageEmail(v, Date.now(), true);
+    return { objet: m.subject, corps: m.body, params: null };
+  })() : { objet: null, corps: texteWhatsapp(v), params: varsWhatsapp(v) };
+  return { f, lien, dest, msg };
+}
+async function expedier(f, lienId, canal, dest, msg, mode, op) {
   const actor = { user_id: op?.user_id ?? null, nom: op?.nom || "Envoi automatique des factures" };
   try {
-    if (canal === "email") {
-      const m = messageEmail(v, Date.now(), await premierEnvoi(f.id));
-      await sendMail(await gmailDeps(), actor, { client_rid: f.client_rid, to: dest, subject: m.subject, body: m.body, from_name: "SANIX AFRICA", relance_jours: 7 });
-    } else {
+    if (canal === "email") await sendMail(await gmailDeps(), actor, { client_rid: f.client_rid, to: dest, subject: msg.objet || "", body: msg.corps, from_name: "SANIX AFRICA", relance_jours: 7 });
+    else {
       const last = await deps.store.lastInboundAt(dest);
-      if (op?.user_id && last && Date.now() - Date.parse(last) < FENETRE_MS) await sendText(deps, { user_id: op.user_id, nom: actor.nom }, { client_rid: f.client_rid, to: dest, text: texteWhatsapp(v) });
-      else await sendTemplate(deps, actor, { client_rid: f.client_rid, to: dest, template: MODELE_WA_FACTURE, lang: "fr", params: varsWhatsapp(v), preview: texteWhatsapp(v), consent: true });
+      if (op?.user_id && last && Date.now() - Date.parse(last) < FENETRE_MS) await sendText(deps, { user_id: op.user_id, nom: actor.nom }, { client_rid: f.client_rid, to: dest, text: msg.corps });
+      else await sendTemplate(deps, actor, { client_rid: f.client_rid, to: dest, template: MODELE_WA_FACTURE, lang: "fr", params: msg.params || [], preview: msg.corps, consent: true });
     }
   } catch (e) {
-    await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lien.id, canal, mode, destinataire: dest, statut: "echec", erreur: errMsg(e).slice(0, 300), envoye_par: op?.user_id ?? null });
+    await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "echec", erreur: errMsg(e).slice(0, 300), envoye_par: op?.user_id ?? null });
     throw e;
   }
-  await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lien.id, canal, mode, destinataire: dest, statut: "envoye", envoye_par: op?.user_id ?? null });
+  await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "envoye", envoye_par: op?.user_id ?? null });
   return { ok: true, canal, destinataire: dest };
 }
-async function envoiAutoFactures(canalCfg) {
-  let envoyees = 0, ignorees = 0, erreurs = 0;
+async function envoyerFacture(factureId, canal, mode, op) {
+  const c = await composer(factureId, canal);
+  return expedier(c.f, c.lien.id, canal, c.dest, c.msg, mode, op);
+}
+async function mettreEnFile(factureId, canal) {
+  const c = await composer(factureId, canal);
+  const { error } = await db().from("crm_facture_file").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal, destinataire: c.dest, objet: c.msg.objet, corps: c.msg.corps, params: c.msg.params, reste: Number(c.f.montant_ttc) - Number(c.f.montant_regle) });
+  if (error && error.code !== "23505") throw new Error(error.message);
+}
+async function envoyerDeLaFile(id, op) {
+  const { data: q } = await db().from("crm_facture_file").select("*").eq("id", id).maybeSingle();
+  if (!q) throw new HttpError(404, "Message introuvable.");
+  if (q.statut !== "a_valider") throw new HttpError(409, "Ce message n'est plus en attente.");
+  const { f } = await chargerFacture(q.facture_id);
+  const maj = (patch) => db().from("crm_facture_file").update({ ...patch, decide_par: op.user_id, decide_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", id);
+  if (!["impayee", "partielle"].includes(f.statut) || Number(f.montant_ttc) - Number(f.montant_regle) !== Number(q.reste)) {
+    await maj({ statut: "periime" });
+    throw new HttpError(409, "La facture a chang\xE9 depuis la pr\xE9paration du message (paiement ou statut) : message annul\xE9, un nouveau sera pr\xE9par\xE9.");
+  }
+  try {
+    const r = await expedier(f, q.lien_id, q.canal, q.destinataire, { objet: q.objet, corps: q.corps, params: q.params }, "automatique", op);
+    await maj({ statut: "envoye", erreur: null });
+    return r;
+  } catch (e) {
+    await db().from("crm_facture_file").update({ erreur: errMsg(e).slice(0, 300) }).eq("id", id);
+    throw e;
+  }
+}
+async function envoiAutoFactures(canalCfg, validation) {
+  let envoyees = 0, ignorees = 0, erreurs = 0, preparees = 0;
   const { data } = await db().rpc("crm_facture_a_envoyer", { p_n: 10 });
   for (const r of data ?? []) {
     try {
@@ -794,14 +823,19 @@ async function envoiAutoFactures(canalCfg) {
         ignorees++;
         continue;
       }
-      await envoyerFacture(r.facture_id, canal, "automatique", null);
-      envoyees++;
+      if (validation) {
+        await mettreEnFile(r.facture_id, canal);
+        preparees++;
+      } else {
+        await envoyerFacture(r.facture_id, canal, "automatique", null);
+        envoyees++;
+      }
     } catch (e) {
       erreurs++;
       console.error("envoi facture auto", r.facture_id, errMsg(e));
     }
   }
-  return { factures_envoyees: envoyees, factures_ignorees: ignorees, factures_erreurs: erreurs };
+  return { factures_a_valider: preparees, factures_envoyees: envoyees, factures_ignorees: ignorees, factures_erreurs: erreurs };
 }
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
@@ -817,10 +851,10 @@ Deno.serve(async (req) => {
     if (action === "run_due") {
       const expected = await cronSecret();
       if (!expected || !safeEqual(req.headers.get("x-cron-secret") || "", expected)) throw new HttpError(401, "Secret planificateur invalide.");
-      const { data: cfg } = await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi,facture_auto,facture_canal").eq("id", 1).single();
+      const { data: cfg } = await db().from("crm_recouvrement_config").select("actif,mode_envoi,heure_envoi,facture_auto,facture_canal,facture_validation").eq("id", 1).single();
       const h = (/* @__PURE__ */ new Date()).getUTCHours(), debut = Number(cfg?.heure_envoi || 9);
       if (h < debut || h >= debut + 8) return json(req, { ok: true, statut: "hors_horaire", sent: 0, skipped: 0, errors: 0 });
-      const auto = cfg?.facture_auto === true ? await envoiAutoFactures(cfg.facture_canal || "email") : { factures_envoyees: 0, factures_ignorees: 0, factures_erreurs: 0 };
+      const auto = cfg?.facture_auto === true ? await envoiAutoFactures(cfg.facture_canal || "email", cfg.facture_validation !== false) : { factures_a_valider: 0, factures_envoyees: 0, factures_ignorees: 0, factures_erreurs: 0 };
       if (!cfg?.actif || cfg.mode_envoi !== "automatique") return json(req, { ok: true, statut: "pause", sent: 0, skipped: 0, errors: 0, ...auto });
       const rows = await listFactures();
       let sent = 0, skipped = 0, errors = 0;
@@ -846,6 +880,7 @@ Deno.serve(async (req) => {
       if (typeof b.actif === "boolean") patch.actif = b.actif;
       if (["validation", "automatique"].includes(String(b.mode_envoi))) patch.mode_envoi = b.mode_envoi;
       if (["email", "whatsapp", "email_puis_whatsapp"].includes(String(b.facture_canal))) patch.facture_canal = b.facture_canal;
+      if (typeof b.facture_validation === "boolean") patch.facture_validation = b.facture_validation;
       if (typeof b.facture_auto === "boolean") {
         if (b.facture_auto && !await baseLien(clean(b.base, 120))) throw new HttpError(409, "Adresse publique du CRM inconnue : activez depuis l'adresse https du CRM.");
         patch.facture_auto = b.facture_auto;
@@ -870,12 +905,25 @@ Deno.serve(async (req) => {
         x.a_lien = avecLien.has(x.id);
         x.dernier_envoi = dernier.get(x.id) ?? null;
       }
+      const { data: file } = await db().from("crm_facture_file").select("id,facture_id,canal,destinataire,objet,corps,reste,erreur,created_at").eq("statut", "a_valider").order("created_at", { ascending: true }).limit(100);
       const { data: rows, error } = await db().from("crm_records").select("rid,data").eq("entity", "clients").is("deleted_at", null).order("updated_at", { ascending: false }).limit(1500);
       if (error) throw new Error(error.message);
       const clients = (rows ?? []).map((x) => ({ rid: x.rid, nom: String(x.data?.nom || ""), phone: String(x.data?.phone || ""), email: String(x.data?.email || "") })).filter((x) => x.nom);
-      return json(req, { factures, clients });
+      return json(req, { factures, clients, file: file ?? [] });
     }
     if (action === "contact_save") return json(req, await enregistrerContacts(b, op));
+    if (action === "invoice_manual_log") {
+      if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
+      const c = await composer(clean(b.facture_id, 60), b.canal);
+      await db().from("crm_facture_envois").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal: b.canal, mode: "manuel", destinataire: c.dest, statut: "envoye", envoye_par: op.user_id });
+      return json(req, { ok: true });
+    }
+    if (action === "queue_send") return json(req, await envoyerDeLaFile(clean(b.id, 60), op));
+    if (action === "queue_reject") {
+      const { error } = await db().from("crm_facture_file").update({ statut: "rejete", decide_par: op.user_id, decide_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", clean(b.id, 60)).eq("statut", "a_valider");
+      if (error) throw new Error(error.message);
+      return json(req, { ok: true });
+    }
     if (action === "invoice_prepare") return json(req, await preparerFacture(b, op));
     if (action === "invoice_send") {
       if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
