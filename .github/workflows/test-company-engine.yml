@@ -118,6 +118,9 @@ jobs:
       - name: Test d'intégration — gardien des missions (orphelines, figées, non réclamées)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/missions_gardien_test.sql
 
+      - name: Test d'intégration — relance automatique des e-mails (sélection, exclusions, réglages)
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/relance_auto_test.sql
+
       - name: Test d'intégration — alertes, SMS entrant et passerelle MCP
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_alertes_sms_mcp_test.sql
 

@@ -376,6 +376,14 @@ async function sendMail(d, op, i) {
   return { id, thread_id: j.threadId ? String(j.threadId) : null };
 }
 var ADRESSE_GENERIQUE = /^(info|infos|contact|contacts|admin|direction|commercial|accueil|secretariat|hello|bonjour|service)\d*@/i;
+async function classerAdresse(d, email) {
+  const e = String(email ?? "").trim();
+  if (!validEmail(e)) return { statut: "invalide", detail: "Adresse invalide (syntaxe)" };
+  const v = await verifierDomaine(d, e);
+  if (!v.ok) return { statut: "invalide", detail: `Adresse invalide : ${v.raison}` };
+  if (ADRESSE_GENERIQUE.test(e)) return { statut: "a_confirmer", detail: "Domaine valide ; adresse g\xE9n\xE9rique : la bo\xEEte n'est pas garantie" };
+  return { statut: "a_confirmer", detail: "Domaine valide ; la bo\xEEte n'est confirm\xE9e que par une r\xE9ponse du prospect" };
+}
 async function verifierAdressesEnLot(d, limite = 150) {
   const adresses = await d.store.adressesAVerifier?.(limite + 1) ?? [];
   const lot = adresses.slice(0, limite);
@@ -611,6 +619,79 @@ async function gmailDeps() {
   return _deps;
 }
 
+// functions/_shared/relance_auto.ts
+var SIGNATAIRE_RELANCE = "Relance auto";
+var NOM_EXPEDITEUR = "SANIX AFRICA";
+var LOT_PAR_PASSAGE = 5;
+function fenetreOuverte(now, c) {
+  const j = now.getUTCDay(), h = now.getUTCHours();
+  return j >= 1 && j <= 5 && h >= c.heure_debut && h < c.heure_fin;
+}
+function modeleRelance(objetInitial) {
+  const objet = String(objetInitial ?? "").replace(/^\s*((re|relance)\s*:\s*)+/i, "").replace(/[\r\n]+/g, " ").trim().slice(0, 200);
+  return {
+    subject: ("Relance : " + objet).slice(0, 300),
+    body: `Bonjour,
+
+Je me permets de revenir vers vous au sujet de mon pr\xE9c\xE9dent message (\xAB ${objet} \xBB). Auriez-vous quelques minutes cette semaine pour en \xE9changer ?
+
+Si ce n'est pas le bon moment ou si vous ne souhaitez plus \xEAtre contact\xE9, r\xE9pondez simplement \xAB STOP \xBB : nous n'insisterons pas.
+
+Cordialement,
+L'\xE9quipe ${NOM_EXPEDITEUR}`
+  };
+}
+async function relanceAuto(d, io) {
+  const bilan = { statut: "ok", envoyees: 0, ignorees: 0, erreurs: 0 };
+  const cfg = await io.config();
+  if (!cfg || !cfg.actif) return { ...bilan, statut: "desactivee" };
+  if (!fenetreOuverte(d.now(), cfg)) return { ...bilan, statut: "hors_fenetre" };
+  const acc = await d.store.getAccount();
+  if (!acc || acc.status !== "connecte") return { ...bilan, statut: "gmail_non_connecte" };
+  const restant = cfg.plafond_jour - cfg.envoyes_24h;
+  if (restant <= 0) return { ...bilan, statut: "plafond_atteint", restant: 0 };
+  for (const c of await io.candidats(Math.min(restant, LOT_PAR_PASSAGE))) {
+    const to = c.to_email.trim();
+    const v = await classerAdresse(d, to);
+    if (v.statut === "invalide") {
+      await d.store.marquerAdresse?.(to, v.statut, v.detail).catch(() => {
+      });
+      await d.store.insertMail({
+        client_rid: c.client_rid,
+        to_email: to,
+        subject: c.subject,
+        body: "(relance non envoy\xE9e)",
+        sent_by: SIGNATAIRE_RELANCE,
+        sent_by_user: null,
+        gmail_message_id: null,
+        gmail_thread_id: null,
+        status: "echec",
+        error: "Adresse non v\xE9rifi\xE9e : " + v.detail,
+        replied_at: null,
+        reply_from: null,
+        relance_apres_jours: 4,
+        last_checked_at: null
+      }).catch(() => {
+      });
+      bilan.ignorees++;
+      continue;
+    }
+    const m = modeleRelance(c.subject);
+    try {
+      await sendMail(d, { user_id: null, nom: SIGNATAIRE_RELANCE }, { client_rid: c.client_rid, to, subject: m.subject, body: m.body, from_name: NOM_EXPEDITEUR, relance_jours: 4 });
+      bilan.envoyees++;
+    } catch (e) {
+      if (e instanceof GmailError && (e.status === 429 || e.status === 502 || e.status === 409 && /Gmail|connect/i.test(e.message))) {
+        bilan.erreurs++;
+        break;
+      }
+      bilan.ignorees++;
+    }
+  }
+  bilan.restant = Math.max(0, restant - bilan.envoyees);
+  return bilan;
+}
+
 // functions/crm-gmail/index.ts
 var deps = await gmailDeps();
 function fail(req, e) {
@@ -634,6 +715,24 @@ Deno.serve(async (req) => {
     if (action === "sync" && req.headers.get("x-cron-secret")) {
       if (!safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret())) throw new HttpError(401, "Non autoris\xE9");
       return json(req, { ok: true, ...await syncReplies(deps) });
+    }
+    if (action === "relance_auto") {
+      if (!safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret())) throw new HttpError(401, "Non autoris\xE9");
+      need("GOOGLE_CLIENT_ID");
+      need("GOOGLE_CLIENT_SECRET");
+      const bilan = await relanceAuto(deps, {
+        config: async () => {
+          const { data, error } = await db().rpc("crm_relance_auto_cfg");
+          if (error) throw new Error(error.message);
+          return data;
+        },
+        candidats: async (n) => {
+          const { data, error } = await db().rpc("crm_relance_auto_candidats", { p_n: n });
+          if (error) throw new Error(error.message);
+          return data ?? [];
+        }
+      });
+      return json(req, { ok: true, ...bilan });
     }
     const op = await requireOperator(req);
     const direction = op.role === "direction" || op.role === "admin";
