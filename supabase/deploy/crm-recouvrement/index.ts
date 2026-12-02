@@ -350,12 +350,12 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, sent, skipped, errors });
     }
     const op = await requireOperator(req);
+    if (!["direction", "admin"].includes(op.role)) throw new HttpError(403, "Acc\xE8s au recouvrement r\xE9serv\xE9 \xE0 la Direction et \xE0 l administration.");
     if (action === "config") {
       const patch = {};
       if (typeof b.actif === "boolean") patch.actif = b.actif;
       if (["validation", "automatique"].includes(String(b.mode_envoi))) patch.mode_envoi = b.mode_envoi;
       if (b.update === true) {
-        if (!["direction", "admin"].includes(op.role)) throw new HttpError(403, "Activation r\xE9serv\xE9e \xE0 la Direction ou \xE0 l administration.");
         const { data: data2, error: error2 } = await db().from("crm_recouvrement_config").update({ ...patch, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", 1).select("*").single();
         if (error2) throw new Error(error2.message);
         return json(req, { config: data2 });
