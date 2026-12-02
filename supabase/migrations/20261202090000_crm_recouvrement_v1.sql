@@ -81,3 +81,58 @@ end $$;
 
 comment on table public.crm_recouvrement_factures is 'Factures clients SANIX et soldes suivis pour le recouvrement.';
 comment on table public.crm_recouvrement_relances is 'Historique immuable des préavis de recouvrement par palier.';
+
+
+-- Réservation atomique d'un palier : évite les doubles envois si le cron et un opérateur agissent simultanément.
+create or replace function public.crm_recouvrement_reserver_relance(
+  p_facture_id uuid, p_palier integer, p_modele text, p_user_id uuid default null
+) returns uuid
+language plpgsql
+set search_path = public
+as $$
+declare v_statut text; v_id uuid; v_old text;
+begin
+  if p_palier not in (15,30,45,60,90) then raise exception 'Palier invalide'; end if;
+  select statut into v_statut from public.crm_recouvrement_factures where id=p_facture_id for update;
+  if not found or v_statut not in ('impayee','partielle') then raise exception 'Facture non éligible au recouvrement'; end if;
+  select id,statut into v_id,v_old from public.crm_recouvrement_relances where facture_id=p_facture_id and palier=p_palier;
+  if found and v_old in ('prepare','envoye','remis','lu') then raise exception 'Palier déjà réservé ou envoyé'; end if;
+  if found then
+    update public.crm_recouvrement_relances set statut='prepare',erreur=null,contenu='Préparation de l''envoi',envoye_par=p_user_id,created_at=now()
+      where id=v_id;
+    return v_id;
+  end if;
+  insert into public.crm_recouvrement_relances(facture_id,palier,canal,modele,contenu,statut,envoye_par)
+    values(p_facture_id,p_palier,'whatsapp',p_modele,'Préparation de l''envoi','prepare',p_user_id)
+    returning id into v_id;
+  return v_id;
+end $$;
+revoke all on function public.crm_recouvrement_reserver_relance(uuid,integer,text,uuid) from public,anon,authenticated;
+grant execute on function public.crm_recouvrement_reserver_relance(uuid,integer,text,uuid) to service_role;
+
+-- Paiement atomique : verrouille la facture, empêche le dépassement du solde et annule les préavis en attente.
+create or replace function public.crm_recouvrement_enregistrer_paiement(
+  p_facture_id uuid, p_montant bigint, p_date_paiement date, p_mode text,
+  p_reference text default null, p_note text default null, p_user_id uuid default null
+) returns jsonb
+language plpgsql
+set search_path = public
+as $$
+declare v_facture public.crm_recouvrement_factures%rowtype; v_total bigint; v_statut text;
+begin
+  if p_montant is null or p_montant<=0 then raise exception 'Montant de paiement invalide'; end if;
+  if p_mode not in ('especes','mobile_money','virement','cheque','autre') then raise exception 'Mode de paiement invalide'; end if;
+  select * into v_facture from public.crm_recouvrement_factures where id=p_facture_id for update;
+  if not found or v_facture.statut in ('reglee','annulee') then raise exception 'Facture introuvable ou clôturée'; end if;
+  if p_montant > v_facture.montant_ttc-v_facture.montant_regle then raise exception 'Le paiement dépasse le solde restant'; end if;
+  insert into public.crm_recouvrement_paiements(facture_id,montant,date_paiement,mode,reference,note,enregistre_par)
+    values(p_facture_id,p_montant,coalesce(p_date_paiement,current_date),p_mode,nullif(p_reference,''),nullif(p_note,''),p_user_id);
+  v_total:=v_facture.montant_regle+p_montant;
+  v_statut:=case when v_total>=v_facture.montant_ttc then 'reglee' else 'partielle' end;
+  update public.crm_recouvrement_factures set montant_regle=v_total,statut=v_statut,prochaine_relance_at=null,updated_at=now()
+    where id=p_facture_id returning * into v_facture;
+  update public.crm_recouvrement_relances set statut='annule' where facture_id=p_facture_id and statut='prepare';
+  return to_jsonb(v_facture);
+end $$;
+revoke all on function public.crm_recouvrement_enregistrer_paiement(uuid,bigint,date,text,text,text,uuid) from public,anon,authenticated;
+grant execute on function public.crm_recouvrement_enregistrer_paiement(uuid,bigint,date,text,text,text,uuid) to service_role;
