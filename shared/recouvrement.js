@@ -47,9 +47,9 @@
    <div class="card" style="margin-bottom:16px">
     <div class="card-header"><span class="card-title">Échéancier des préavis</span><span class="muted text-sm">Jours après échéance de facture</span></div>
     <div class="grid-auto">
-     ${[[15,'Préavis','Lecture seule à J+30'],[30,'Préavis','Blocage documents à J+45'],[45,'Préavis','Suspension licence à J+60'],[60,'Préavis','Contentieux possible à J+90'],[90,'Dernier avis','Transmission pour examen contentieux']].map((x,i)=>`<div style="padding:12px;border:1px solid var(--border);border-radius:10px"><b>J+${x[0]} · ${x[1]}</b><div class="muted text-sm" style="margin-top:4px">${x[2]}</div></div>`).join('')}
+     ${[[15,'Étape','Avertissement, support suspendu'],[30,'Étape','Mode lecture seule'],[45,'Étape','Création de documents bloquée'],[60,'Étape','Licence suspendue (export seul)'],[90,'Étape','Recouvrement (injonction de payer)']].map((x,i)=>`<div style="padding:12px;border:1px solid var(--border);border-radius:10px"><b>J+${x[0]} · ${x[1]}</b><div class="muted text-sm" style="margin-top:4px">${x[2]}</div></div>`).join('')}
     </div>
-    <p class="muted text-xs" style="margin-top:10px">Les préavis WhatsApp sont envoyés uniquement avec consentement enregistré et modèles Meta préalablement approuvés. Les restrictions logicielles et actions contentieuses ne sont pas déclenchées automatiquement par cette version.</p>
+    <p class="muted text-xs" style="margin-top:10px">Les préavis WhatsApp sont envoyés uniquement avec consentement enregistré et modèles Meta préalablement approuvés. Mêmes étapes et mêmes mots que le bandeau affiché dans le logiciel du client. Les restrictions logicielles et actions contentieuses ne sont pas déclenchées automatiquement par cette version.</p>
    </div>
    <div class="card">
     <div class="card-header"><span class="card-title">Registre des factures</span><input id="rec-q" class="form-input" placeholder="Rechercher client ou facture…" style="max-width:260px" oninput="recouvrementRenderRows()"></div>
@@ -121,13 +121,21 @@
   renderModal('<div class="card-header"><b>📤 Envoyer la facture · '+esc(f.numero)+'</b><button class="btn btn-outline btn-sm" onclick="document.getElementById(\'rec-modal-host\').innerHTML=\'\'">✕</button></div>'+
    '<p class="muted text-sm">Client : <b>'+esc(f.client&&f.client.nom||f.client_rid)+'</b> · solde <b>'+money(Number(f.montant_ttc)-Number(f.montant_regle))+'</b></p>'+
    opt('email',p.email.to,'aucune adresse e-mail valide sur la fiche client')+opt('whatsapp',p.whatsapp.to,'numéro ou consentement WhatsApp manquant')+
-   '<p class="text-sm" style="margin-top:10px">Type de message : <b>'+esc(p.niveau_libelle||'')+'</b>'+(p.retard>0?' · retard '+p.retard+' j':'')+'</p><label class="form-label">Message envoyé (aperçu)</label><textarea id="rec-apercu" class="form-input" rows="8" readonly></textarea>'+
+   '<p class="text-sm" style="margin-top:10px">Type de message : <b>'+esc(p.niveau_libelle||'')+'</b>'+(p.retard>0?' · retard '+p.retard+' j':'')+'</p><details'+(ok.length?'':' open')+' style="margin:10px 0"><summary class="text-sm" style="cursor:pointer"><b>Contacts du client</b> (saisir ou corriger)</summary>'+
+   '<div class="grid-2" style="margin-top:8px"><div><label class="form-label">E-mail</label><input id="rec-c-mail" class="form-input" type="email" value="'+esc(p.contact.email)+'" placeholder="client@exemple.ci"></div><div><label class="form-label">Téléphone WhatsApp (international)</label><input id="rec-c-tel" class="form-input" value="'+esc(p.contact.phone)+'" placeholder="+2250700000000"></div></div>'+
+   '<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input id="rec-c-consent" type="checkbox" '+(p.contact.consent?'checked':'')+' style="margin-top:4px"><span class="text-sm">Le client a expressément accepté de recevoir les notifications WhatsApp de facturation.</span></label>'+
+   '<button class="btn btn-outline btn-sm" onclick="recouvrementContactSave(\''+id+'\')">Enregistrer les contacts</button></details>'+
+   '<label class="form-label">Message envoyé (aperçu)</label><textarea id="rec-apercu" class="form-input" rows="8" readonly></textarea>'+
    '<p class="text-xs muted">Lien personnel valable 90 jours : <a href="'+esc(p.url)+'" target="_blank" rel="noopener">ouvrir</a></p>'+
    '<div class="flex justify-between" style="margin-top:12px"><button class="btn btn-outline" onclick="document.getElementById(\'rec-modal-host\').innerHTML=\'\'">Annuler</button><button id="rec-envoyer" class="btn btn-primary" onclick="recouvrementEnvoiConfirmer(\''+id+'\')" '+(first?'':'disabled')+'>Envoyer maintenant</button></div>');
   envoiApercu();
  }
  function canalChoisi(){var r=document.querySelector('input[name="rec-canal"]:checked');return r?r.value:'';}
  function envoiApercu(){var p=state.prep,t=document.getElementById('rec-apercu');if(!p||!t)return;var c=canalChoisi();t.value=c==='whatsapp'?p.whatsapp.texte:c==='email'?'Objet : '+p.email.subject+'\n\n'+p.email.body:'Aucun canal disponible : complétez la fiche client.';}
+ async function contactSave(id){
+  try{await api('contact_save',{facture_id:id,email:document.getElementById('rec-c-mail').value,phone:document.getElementById('rec-c-tel').value,whatsapp_consent:document.getElementById('rec-c-consent').checked});G.showToast?.('Contacts enregistrés.');await load();await envoiModal(id);}
+  catch(e){alert(e.message);}
+ }
  async function envoiConfirmer(id){
   var c=canalChoisi(),f=state.factures.find(function(x){return x.id===id;});if(!c||!f)return;
   var btn=document.getElementById('rec-envoyer');if(btn){btn.disabled=true;btn.textContent='Envoi…';}
@@ -141,7 +149,7 @@
  }
  async function factureCfg(){var canal=(document.getElementById('rec-fcanal')||{}).value;if(!state.config.facture_auto)return;try{var d=await api('config',{update:true,facture_canal:canal});state.config=d.config||state.config;G.showToast?.('Canal enregistré.');}catch(e){alert(e.message);}}
  async function load(){if(state.loading)return;state.loading=true;try{var d=await api('list'),c=await api('config');state.factures=d.factures||[];state.clients=d.clients||[];state.config=c.config||state.config;render();capturer();}catch(e){var el=root();if(el)el.innerHTML='<div class="card"><b>Impossible de charger le recouvrement</b><p class="muted">'+esc(e.message)+'</p><button class="btn btn-primary" onclick="recouvrementLoad()">Réessayer</button></div>';}finally{state.loading=false;}}
- G.recouvrementEnvoi=envoiModal;G.recouvrementEnvoiApercu=envoiApercu;G.recouvrementEnvoiConfirmer=envoiConfirmer;G.recouvrementFactureAuto=factureAuto;G.recouvrementFactureCfg=factureCfg;G.recouvrementLoad=load;G.recouvrementFacture=openInvoice;G.recouvrementRenderRows=renderRows;G.recouvrementNew=newInvoice;G.recouvrementCreate=createInvoice;G.recouvrementPayment=paymentModal;G.recouvrementSavePayment=savePayment;G.recouvrementSend=send;G.recouvrementHistory=history;G.recouvrementToggleAuto=toggleAuto;
+ G.recouvrementEnvoi=envoiModal;G.recouvrementEnvoiApercu=envoiApercu;G.recouvrementContactSave=contactSave;G.recouvrementEnvoiConfirmer=envoiConfirmer;G.recouvrementFactureAuto=factureAuto;G.recouvrementFactureCfg=factureCfg;G.recouvrementLoad=load;G.recouvrementFacture=openInvoice;G.recouvrementRenderRows=renderRows;G.recouvrementNew=newInvoice;G.recouvrementCreate=createInvoice;G.recouvrementPayment=paymentModal;G.recouvrementSavePayment=savePayment;G.recouvrementSend=send;G.recouvrementHistory=history;G.recouvrementToggleAuto=toggleAuto;
  G.SanixRecouvrement={load:load};
  // Chargement dès que l'écran devient visible, quel que soit le chemin d'accès (onglet, menu, lien direct) ; en plus, filet si « Chargement… » dure trop.
  function watch(){

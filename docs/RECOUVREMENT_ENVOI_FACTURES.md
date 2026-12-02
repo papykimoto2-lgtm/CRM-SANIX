@@ -8,7 +8,7 @@ Registre → **📤 Envoyer** (manuel) ou **Envoi automatique** (carte « Envoi 
 - Un lien déjà envoyé reste valable (instantané identique = même jeton). Facture annulée ou lien expiré : lien fermé.
 
 ## Premier courrier = procédure complète
-Le premier e-mail envoyé pour une facture contient : **comment régulariser** (4 étapes), **étapes en cas de non-règlement** avec dates calculées (J+15 avertissement/support suspendu · J+30 lecture seule · J+45 création de documents bloquée · J+60 licence suspendue, export seul · J+90 recouvrement, injonction de payer), **aide** (contestation sous 5 jours ouvrés, échéancier sur demande écrite) et la rassurance « logiciel pleinement utilisable, aucune donnée supprimée ». Les courriers suivants ne la répètent pas. La page `facture.html` (lien WhatsApp compris) affiche la même procédure via le bouton « Procédure de règlement ».
+Le premier e-mail envoyé pour une facture reprend **mot pour mot le bandeau déjà affiché dans le logiciel du client** : 1. Régulariser (4 étapes) · 2. Étapes à venir, dates calculées (J+15 Avertissement, support suspendu · J+30 Mode lecture seule · J+45 Création de documents bloquée · J+60 Licence suspendue (export seul) · J+90 Recouvrement (injonction de payer)) · 3. Aide (contester sous 5 jours ouvrés, échéancier sur demande écrite) · « Le logiciel reste pleinement utilisable. Aucune donnée n'est supprimée. » Les 5 préavis WhatsApp J+15…J+90 annoncent les mêmes étapes. Les courriers suivants ne la répètent pas. La page `facture.html` (lien WhatsApp compris) affiche la même procédure via le bouton « Régulariser ».
 
 ## Manuel
 Aperçu du message → choix du canal → « Envoyer maintenant ». Canal grisé si contact absent. WhatsApp : numéro valide **et** consentement enregistré.
