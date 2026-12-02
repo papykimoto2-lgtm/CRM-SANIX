@@ -104,3 +104,12 @@ Jarvis mémorise **seul, sans accord préalable**, ce que le président dit et q
 
 ## Cerveau — flux neuronal vivant (V6)
 Les faisceaux ne sont plus statiques : des **impulsions lumineuses avec traîne** (un seul objet `Points`, additif, 320 impulsions au plus) parcourent agent → hippocampe, agent → souvenirs et échanges entre agents. Cadence : agents actifs = 3 impulsions plus rapides ; échanges = jusqu'à 4 selon le volume réel ; tout s'accélère avec l'intensité de l'hippocampe (activité mémoire réelle). Les neurones de mémoire s'allument par éclats, les halos d'agents respirent (plus vite et plus fort au travail), les faisceaux scintillent. Respecte `prefers-reduced-motion` (aucune animation) et les cases à cocher de la légende.
+
+## Autopilote mémoire (V7) — la direction n'a plus à valider
+`ai_memoire_autopilote()` (chaque nuit, 02 h 30) traite les souvenirs sans intervention :
+- **R1** source officielle (niveau de preuve 1-2) ou production du système, vieille d'au moins 1 jour → **validée** ;
+- **R2** deux souvenirs de **sources différentes** (hôte ou agent) qui concordent (≥ 60 % de recouvrement, ≥ 4 mots communs), non sensibles → **validés**, niveau de preuve amélioré d'un cran (3 au mieux) ;
+- **R3** non corroborés après **45 jours** (120 pour un sujet sensible) → **archivés** avec motif (jamais supprimés) ; souvenirs de mission et validations humaines épargnés ;
+- **R4** souvenirs de Jarvis appris seul → **confirmés** après 7 jours sans archivage ;
+- **R5** validations automatiques de plus de 180 jours : conservées si source officielle, sinon redescendues « à vérifier ».
+**Sujets sensibles** (prix, tarifs, montants, contrats, juridique, impôts, paiements…) sans source officielle : jamais validés automatiquement ; les agents les traitent « à vérifier » ; ils forment la seule liste « À arbitrer » de l'onglet Mémoire. Une validation humaine n'est jamais défaite (`valide_mode` = humain/auto). Chaque passage est journalisé (`memoire_autopilote`). Le parcours manuel de tous les souvenirs reste disponible, mais facultatif.
