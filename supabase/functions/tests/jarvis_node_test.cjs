@@ -80,3 +80,11 @@ console.log("jarvis (logique pure) : OK");
   assert(J.SYSTEM.includes("connecteur_approuver") && J.SYSTEM.includes("Tu ne crées jamais toi-même"), "règles de décision dans le prompt");
   console.log("jarvis (connecteurs) : OK");
 }
+{
+  const c = J.buildContext({ manuel: [{ code: "proc_paiement_commission", titre: "Encaisser une vente", contenu: "Ouvrir la commande, bouton 💶, saisir date et montant." }] });
+  assert(c.includes("MANUEL DE PROCÉDURES DU CRM") && c.includes("Encaisser une vente") && c.includes("bouton 💶"), "sections du manuel transmises à Jarvis");
+  assert(!J.buildContext({ manuel: [] }).includes("MANUEL DE PROCÉDURES"), "aucune section : aucun bloc");
+  assert(!J.buildContext({ manuel: "x" }).includes("MANUEL DE PROCÉDURES"), "forme invalide ignorée");
+  assert(J.SYSTEM.includes("FORMATION AUX UTILISATEURS") && J.SYSTEM.includes("n'invente aucune procédure"), "règles de formation dans le prompt");
+  console.log("jarvis (manuel) : OK");
+}

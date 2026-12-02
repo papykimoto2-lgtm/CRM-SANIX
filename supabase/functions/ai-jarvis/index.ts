@@ -158,7 +158,7 @@ Deno.serve(async (req) => {
       : cleanHistory(body.history);
     const context = body.context && typeof body.context === "object" ? { ...(body.context as Record<string, unknown>) } : {};
     delete context.finance; // les chiffres financiers fournis par le navigateur ne sont jamais fiables
-    delete context.memoire_president; delete context.constitution; delete context.rappel; // chargées côté serveur : jamais celles du navigateur
+    delete context.memoire_president; delete context.constitution; delete context.rappel; delete context.manuel; // chargées côté serveur : jamais celles du navigateur
     // Le contexte neuronal est chargé côté serveur : le navigateur ne peut ni falsifier ni injecter ces données.
     const [brainMemory, brainGoals] = await Promise.all([
       db().rpc("ai_memoire_collective_interne", { p_q: message, p_n: 6 }),
@@ -176,6 +176,10 @@ Deno.serve(async (req) => {
       p_exclure: !fil.error && Array.isArray(fil.data) ? (fil.data as { id: number }[]).map((x) => x.id) : [] });
     context.rappel = rappel.error ? { disponible: false } : rappel.data;
     if (rappel.error) console.warn("Jarvis : récupération des échanges indisponible", rappel.error.message);
+    // Manuel de procédures du CRM : sections pertinentes pour la question, chargées côté serveur (formation des utilisateurs).
+    const man = await db().rpc("ai_manuel_chercher", { p_q: message, p_n: 4 });
+    context.manuel = man.error ? [] : (man.data ?? []);
+    if (man.error) console.warn("Jarvis : manuel de procédures indisponible", man.error.message);
     // Demandes des agents en attente de décision (Agenda, Mobile Money) : chargées côté serveur, jamais fournies par le navigateur.
     delete context.connecteurs;
     const dem = await db().rpc("ai_connector_demandes_liste", { p_n: 10 });
