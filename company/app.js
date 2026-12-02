@@ -262,9 +262,14 @@ function render(soft = false) {
   if (S.tab !== "office") S.office?.setActive(false);
   if (S.tab === "office") { P.renderOffice(main); return; }
   if (soft && ["exec"].includes(S.tab)) { renderExec(main, true); return; }
+  // Onglets qui chargent leurs propres données et contiennent des formulaires (Mémoire, Connecteurs, Objectifs, Constitution) : le rafraîchissement
+  // automatique (toutes les 20 s et à chaque événement temps réel) ne les redessine PAS — il vidait la page (« Chargement… ») et faisait clignoter les saisies.
+  // Ils se rechargent après leurs propres actions et à l'ouverture de l'onglet.
+  if (soft && ["memoire", "connecteurs", "objectifs", "constitution"].includes(S.tab) && main.dataset.ready === S.tab) return;
   const R = { exec: renderExec, org: renderOrg, supervision: SUPERVISION.renderSupervision, tasks: renderTasks, sales: SALES.renderSales, meet: renderMeetings, perf: renderPerf, cost: COST.renderCost, reports: renderReports, gov: renderGov, memoire: renderMemoire, objectifs: renderObjectifs, constitution: renderConstitution, connecteurs: renderConnecteurs, cfg: CFG.renderConfig, valid: renderValid }[S.tab];
   const keepScroll = main.scrollTop;
   R(main); if (soft) main.scrollTop = keepScroll;
+  if (["memoire", "connecteurs", "objectifs", "constitution"].includes(S.tab)) main.dataset.ready = S.tab; else delete main.dataset.ready;
 }
 
 // ───────────────────────── Bureau du Président ─────────────────────────
