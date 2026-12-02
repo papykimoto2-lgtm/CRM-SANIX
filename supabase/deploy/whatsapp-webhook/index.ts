@@ -1672,6 +1672,43 @@ function textOf(m) {
   return m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
 }
 
+// functions/_shared/agenda.ts
+var SCOPE_AGENDA_EVENTS = "https://www.googleapis.com/auth/calendar.events";
+var SCOPE_AGENDA_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
+var SCOPES_AGENDA = SCOPE_AGENDA_EVENTS + " " + SCOPE_AGENDA_FREEBUSY;
+var agendaAutorise = (scopes) => String(scopes ?? "").includes(SCOPE_AGENDA_EVENTS) && String(scopes ?? "").includes(SCOPE_AGENDA_FREEBUSY);
+var AgendaError = class extends Error {
+  status;
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function calculerCreneaux(occupe, debutIso, finIso, dureeMin, opt = {}) {
+  const hd = opt.heureDebut ?? 8, hf = opt.heureFin ?? 18, jours = opt.jours ?? [1, 2, 3, 4, 5], max = opt.max ?? 12, pas = Math.max(15, dureeMin) * 6e4;
+  const busy = occupe.map((b) => [Date.parse(b.start), Date.parse(b.end)]).filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b)).sort((x, y) => x[0] - y[0]);
+  const out = [], t0 = Date.parse(debutIso), t1 = Date.parse(finIso);
+  const jour0 = Date.UTC(new Date(t0).getUTCFullYear(), new Date(t0).getUTCMonth(), new Date(t0).getUTCDate());
+  for (let j = jour0; j < t1 && out.length < max; j += 864e5) {
+    if (!jours.includes(new Date(j).getUTCDay())) continue;
+    for (let s = j + hd * 36e5; s + pas <= j + hf * 36e5 && out.length < max; s += pas) {
+      if (s < t0 || s + pas > t1) continue;
+      if (busy.some(([a, b]) => s < b && s + pas > a)) continue;
+      out.push({ debut: new Date(s).toISOString(), fin: new Date(s + pas).toISOString() });
+    }
+  }
+  return out;
+}
+var hdr = (token) => ({ Authorization: "Bearer " + token, "Content-Type": "application/json" });
+async function creneauxLibres(f, token, o) {
+  const jours = Math.min(14, Math.max(1, Math.trunc(o.jours) || 7)), duree = Math.min(240, Math.max(15, Math.trunc(o.dureeMin) || 60));
+  const debut = new Date(o.maintenant.getTime() + 36e5).toISOString(), fin = new Date(o.maintenant.getTime() + jours * 864e5).toISOString();
+  const r = await f("https://www.googleapis.com/calendar/v3/freeBusy", { method: "POST", headers: hdr(token), body: JSON.stringify({ timeMin: debut, timeMax: fin, timeZone: "Africa/Abidjan", items: [{ id: "primary" }] }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new AgendaError(r.status === 403 || r.status === 401 ? 409 : 502, r.status === 403 || r.status === 401 ? "Droit Agenda non accord\xE9 : reconnectez Google avec l'Agenda" : "Google Agenda indisponible (" + r.status + ")");
+  return calculerCreneaux(j?.calendars?.primary?.busy ?? [], debut, fin, duree);
+}
+
 // functions/_shared/gmail.ts
 var SCOPE_LECTURE = "https://www.googleapis.com/auth/gmail.readonly";
 var GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send " + SCOPE_LECTURE;
@@ -2841,6 +2878,8 @@ function activityFor(tool, input) {
     case "rechercher_web":
       return "recherche_prospects";
     case "get_prospect":
+    case "consulter_paiements":
+    case "proposer_lien_paiement":
     case "rappeler_equipe":
     case "lire_echanges_prospect":
     case "memoriser_recherche":
@@ -2866,6 +2905,8 @@ function activityFor(tool, input) {
     case "schedule_followup":
       return input?.canal === "telephone" ? "appel_telephonique" : "planification_rdv";
     case "list_free_slots":
+    case "consulter_agenda":
+    case "proposer_rdv_agenda":
       return "planification_rdv";
     case "book_appointment":
       return input?.mode === "telephone" ? "appel_telephonique" : "planification_rdv";
@@ -3527,6 +3568,10 @@ var META = [
   { name: "enrichir_prospect", kind: "connecteur", maxNiveau: 5, desc: "Chercher les coordonn\xE9es publiques d'un prospect sur son site (candidats non v\xE9rifi\xE9s, 3 par mission)" },
   { name: "rechercher_web", kind: "connecteur", maxNiveau: 5, desc: "Rechercher sur internet via le connecteur (titres, liens, extraits non fiables ; 6 par mission, plafond journalier)" },
   { name: "memoriser_recherche", kind: "connecteur", maxNiveau: 5, desc: "M\xE9moriser un fait appris du web avec son URL source (\xAB \xE0 v\xE9rifier \xBB ; 5 par mission)" },
+  { name: "consulter_agenda", kind: "connecteur", maxNiveau: 5, desc: "Cr\xE9neaux libres de l'agenda Google de l'entreprise (lecture seule, heures ouvr\xE9es d'Abidjan)" },
+  { name: "proposer_rdv_agenda", kind: "connecteur", maxNiveau: 5, desc: "Proposer un rendez-vous dans l'agenda Google : n'est cr\xE9\xE9 qu'apr\xE8s approbation de la direction" },
+  { name: "proposer_lien_paiement", kind: "connecteur", maxNiveau: 4, desc: "Proposer un lien de paiement Mobile Money (CinetPay) : n'est cr\xE9\xE9 qu'apr\xE8s approbation de la direction" },
+  { name: "consulter_paiements", kind: "connecteur", maxNiveau: 5, desc: "Statut des paiements Mobile Money d'un client ou prospect (lecture seule)" },
   { name: "consulter_connecteurs", kind: "connecteur", maxNiveau: 3, desc: "\xC9tat, plafonds et usage des connecteurs externes" },
   ...CRM_TOOL_NAMES.map((n) => ({
     name: n,
@@ -3863,6 +3908,27 @@ function companySchemas(departmentIds) {
       url: str("URL source https"),
       tags: arr("Mots-cl\xE9s")
     }, ["contenu", "url"]),
+    consulter_agenda: T("consulter_agenda", "Cr\xE9neaux libres de l'agenda Google de l'entreprise (heures ouvr\xE9es d'Abidjan, du lundi au vendredi). Lecture seule. \xC0 utiliser avant de proposer un rendez-vous.", {
+      jours: int("Horizon en jours, 1 \xE0 14"),
+      duree_min: int("Dur\xE9e du rendez-vous en minutes, 15 \xE0 240")
+    }),
+    proposer_rdv_agenda: T("proposer_rdv_agenda", "Propose un rendez-vous dans l'agenda Google. Il n'est PAS cr\xE9\xE9 : la direction doit l'approuver. Utilise un cr\xE9neau issu de consulter_agenda (dates ISO 8601 en UTC = heure d'Abidjan).", {
+      titre: str("Titre (3 \xE0 120 caract\xE8res)"),
+      debut: str("D\xE9but ISO 8601, ex. 2026-12-08T10:00:00Z"),
+      fin: str("Fin ISO 8601 (4 h au plus apr\xE8s le d\xE9but)"),
+      invite_email: str("E-mail de l'invit\xE9 (facultatif, seulement s'il est \xE9tabli)"),
+      description: str("Contexte du rendez-vous (500 caract\xE8res)")
+    }, ["titre", "debut", "fin"]),
+    proposer_lien_paiement: T("proposer_lien_paiement", "Propose un lien de paiement Mobile Money (CinetPay). Il n'est PAS cr\xE9\xE9 : la direction doit l'approuver, puis le lien lui est remis. Montant en FCFA, entier, 100 \xE0 5 000 000, multiple de 5. Jamais sans accord commercial \xE9tabli.", {
+      montant: int("Montant en FCFA"),
+      objet: str("Objet (3 \xE0 120 caract\xE8res), ex. \xAB Licence SANIX Garage \u2014 1 an \xBB"),
+      client_rid: str("Identifiant de la fiche client (facultatif)"),
+      prospect_id: str("Identifiant du prospect (facultatif)")
+    }, ["montant", "objet"]),
+    consulter_paiements: T("consulter_paiements", "Statut des paiements Mobile Money d'un client ou prospect (attente, accept\xE9, refus\xE9, \xE9cart). Lecture seule.", {
+      client_rid: str("Identifiant de la fiche client"),
+      prospect_id: str("Identifiant du prospect")
+    }),
     consulter_connecteurs: T("consulter_connecteurs", "\xC9tat, plafond journalier et usage des connecteurs externes (lecture seule).", {}),
     attendre_sous_taches: T("attendre_sous_taches", "Suspend ta mission jusqu'\xE0 la fin de tes sous-missions ou de ta r\xE9union ; tu seras relanc\xE9 avec leurs rapports.", {}),
     evaluer_tache: T("evaluer_tache", "Note (0-100) le travail termin\xE9 d'un subordonn\xE9. La note alimente les comp\xE9tences explicitement li\xE9es \xE0 la mission, avec les preuves disponibles.", {
@@ -3965,6 +4031,8 @@ async function alertManager(ctx, agent, objet, contenu) {
   });
 }
 var ACTION_TOOLS = /* @__PURE__ */ new Set([
+  "proposer_rdv_agenda",
+  "proposer_lien_paiement",
   "creer_agent",
   "modifier_agent",
   "changer_etat_agent",
@@ -4081,6 +4149,47 @@ var IMPL = {
     const { data, error } = await db().rpc("ai_memoire_apprendre_web", { p_agent: ctx.agent.id, p_task: ctx.task.id, p_contenu: txt(i.contenu, 600, "contenu", 20), p_url: url, p_tags: list(i.tags, 6, 40) });
     if (error) throw new Error(error.message);
     return data;
+  },
+  async consulter_agenda(ctx, i) {
+    const deps2 = await gmailDeps(), acc = await deps2.store.getAccount();
+    if (!acc || acc.status !== "connecte") throw new Error("Agenda indisponible : Gmail n'est pas connect\xE9. Signale-le dans ton rapport.");
+    if (!agendaAutorise(acc.scopes)) throw new Error("Agenda indisponible : le droit Agenda n'a pas \xE9t\xE9 accord\xE9 (la direction doit reconnecter Google avec l'Agenda).");
+    const { error: ue } = await db().rpc("ai_connector_usage", { p_code: "google_calendar", p_agent: ctx.agent.id, p_task: ctx.task.id, p_detail: { lecture: true } });
+    if (ue) throw new Error(ue.message);
+    try {
+      const { token } = await accessToken(deps2);
+      const cr = await creneauxLibres((u, init) => fetch(u, init), token, { jours: Number(i.jours) || 7, dureeMin: Number(i.duree_min) || 60, maintenant: /* @__PURE__ */ new Date() });
+      return cr.length ? { fuseau: "Africa/Abidjan (UTC)", creneaux: cr } : { info: "Aucun cr\xE9neau libre sur la p\xE9riode : \xE9largis l'horizon ou signale-le." };
+    } catch (e) {
+      throw new Error(e instanceof GmailError ? e.message : errMsg(e));
+    }
+  },
+  async proposer_rdv_agenda(ctx, i) {
+    const { data, error } = await db().rpc("ai_connector_demande_creer", {
+      p_agent: ctx.agent.id,
+      p_task: ctx.task.id,
+      p_connecteur: "google_calendar",
+      p_payload: { titre: txt(i.titre, 120, "titre", 3), debut: txt(i.debut, 40, "debut", 10), fin: txt(i.fin, 40, "fin", 10), invite_email: i.invite_email ? txt(i.invite_email, 120, "invite_email", 5) : null, description: i.description ? txt(i.description, 500, "description", 1) : "" },
+      p_origine: "agent"
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+  async proposer_lien_paiement(ctx, i) {
+    const { data, error } = await db().rpc("ai_connector_demande_creer", {
+      p_agent: ctx.agent.id,
+      p_task: ctx.task.id,
+      p_connecteur: "mobile_money",
+      p_payload: { montant: Math.trunc(Number(i.montant)), objet: txt(i.objet, 120, "objet", 3), client_rid: i.client_rid ? txt(i.client_rid, 60, "client_rid", 2) : null, prospect_id: i.prospect_id ? txt(i.prospect_id, 60, "prospect_id", 10) : null },
+      p_origine: "agent"
+    });
+    if (error) throw new Error(error.message);
+    return data;
+  },
+  async consulter_paiements(_ctx, i) {
+    const { data, error } = await db().rpc("ai_paiement_statut_agent", { p_client_rid: i.client_rid ? txt(i.client_rid, 60, "client_rid", 2) : null, p_prospect: i.prospect_id ? txt(i.prospect_id, 60, "prospect_id", 10) : null });
+    if (error) throw new Error(error.message);
+    return data?.length ? { paiements: data, consigne: "Statuts \xE9tablis par interrogation directe du fournisseur ; \xAB ecart \xBB = montant diff\xE9rent de la demande, \xE0 signaler \xE0 la direction." } : { info: "Aucun paiement enregistr\xE9 pour ce client ou prospect." };
   },
   async consulter_connecteurs() {
     const { data, error } = await db().rpc("ai_connectors_etat");

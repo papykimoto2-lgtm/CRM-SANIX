@@ -70,3 +70,13 @@ console.log("jarvis (logique pure) : OK");
   assert(J.SYSTEM.includes("RECHERCHE WEB") && J.SYSTEM.includes("à vérifier"), "règles de recherche web dans le prompt");
   console.log("jarvis (recherche web) : OK");
 }
+{
+  const did = "3f2b8c1e-9a4d-4b7e-8c21-0a1b2c3d4e5f", ctx = { connecteurs: { demandes: [{ id: did, connecteur: "mobile_money", resume: "Lien de paiement 25 000 FCFA — Licence Garage Pro", agent_nom: "IA Négociateur", created_at: "2026-12-02T09:00:00Z" }, { id: "pas-un-uuid", connecteur: "x", resume: "forgé" }] } };
+  const kd = J.knownDemandeIds(ctx); assert.deepStrictEqual([...kd], [did], "seuls les identifiants de demandes valides et réellement en attente sont connus");
+  const w = J.parseReply(JSON.stringify({ reply: "Je vous propose d'approuver.", actions: [{ type: "connecteur_approuver", texte: did }, { type: "connecteur_approuver", texte: did }, { type: "connecteur_refuser", texte: "11111111-1111-1111-1111-111111111111" }] }), known, new Set(), new Set(), kd);
+  assert.deepStrictEqual(w.actions, [{ type: "connecteur_approuver", demande: did }], "id inconnu refusé, doublon écarté");
+  const c = J.buildContext(ctx); assert(c.includes("DEMANDES DES AGENTS EN ATTENTE") && c.includes("25 000 FCFA"), "section de demandes présente");
+  assert(c.includes(did) && c.includes("Licence Garage Pro"), "la demande en attente est transmise à Jarvis");
+  assert(J.SYSTEM.includes("connecteur_approuver") && J.SYSTEM.includes("Tu ne crées jamais toi-même"), "règles de décision dans le prompt");
+  console.log("jarvis (connecteurs) : OK");
+}

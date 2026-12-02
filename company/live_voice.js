@@ -396,6 +396,7 @@ export function initJarvis(A, stage) {
         else if (a.type?.startsWith("fin_")) props.push({ kind: "fin", a });
         else if (a.type === "propose_report" && a.agent_id) props.push({ kind: "report", agent_id: a.agent_id, jours: a.jours || 7 });
         else if (a.type === "propose_report_now" && a.rapport) props.push({ kind: "report_now", type: a.rapport });
+        else if ((a.type === "connecteur_approuver" || a.type === "connecteur_refuser") && a.demande) props.push({ kind: "connecteur", id: a.demande, ok: a.type === "connecteur_approuver" });
       }
       if (autoMode && props.length) { const nCrm = props.filter((x) => x.kind === "crm").reduce((n, x) => n + (x.a.rids?.length || 1), 0), risky = props.filter((x) => needsConfirmAuto(x, nCrm)), safe = props.filter((x) => !risky.includes(x)); setPending(risky.length > 1 ? { kind: "multi", items: risky } : risky[0] ?? null); setOrb(listening ? "listen" : ""); say(reply + (risky.length ? (risky.some(isSensitive) ? " Cette action est sensible : dites « je confirme »." : " Cette action demande votre confirmation : dites oui.") : "")); for (const it of safe) await sendPending({ ...it, auto: true }); return reply; }   // mode autonome : exécution immédiate (actions internes uniquement)
       setPending(props.length > 1 ? { kind: "multi", items: props } : props[0] ?? null);
@@ -409,8 +410,8 @@ export function initJarvis(A, stage) {
   let pending_busy = false, convoNext = false;
   // Actions sensibles : confirmation forte (« je confirme »), jamais un simple « oui » ; l'action en attente expire au bout de 60 s.
   const SENSITIVE_FIELDS = /^(statut|phone|email|valeur|nom|commercial)$/i;
-  const isSensitive = (x) => !!x && (x.kind === "fin" || x.kind === "auto_on" || (x.kind === "crm" && (x.a.type === "crm_delete" || (x.a.type === "crm_update" && Object.keys(x.a.champs || {}).some((k) => SENSITIVE_FIELDS.test(k))) || (x.a.type === "crm_create" && !!(x.a.champs?.phone || x.a.champs?.email)))));
-  const needsConfirmAuto = (x, nCrm) => isSensitive(x) || x.kind === "instruction" || x.kind === "mission" || (x.kind === "crm" && nCrm > 5);
+  const isSensitive = (x) => !!x && (x.kind === "fin" || x.kind === "auto_on" || (x.kind === "connecteur" && x.ok) || (x.kind === "crm" && (x.a.type === "crm_delete" || (x.a.type === "crm_update" && Object.keys(x.a.champs || {}).some((k) => SENSITIVE_FIELDS.test(k))) || (x.a.type === "crm_create" && !!(x.a.champs?.phone || x.a.champs?.email)))));
+  const needsConfirmAuto = (x, nCrm) => isSensitive(x) || x.kind === "instruction" || x.kind === "mission" || x.kind === "connecteur" || (x.kind === "crm" && nCrm > 5);
   const PENDING_TTL = 60000; let pendingRef = null, pendingAt = 0;
   const setPending = (p) => { pending = p; pendingRef = p; pendingAt = p ? Date.now() : 0; };
   const touchPending = () => { if (pending !== pendingRef) { pendingRef = pending; pendingAt = pending ? Date.now() : 0; } if (pending && Date.now() - pendingAt > PENDING_TTL) { pending = null; pendingRef = null; pendingAt = 0; return true; } return false; };
@@ -423,6 +424,7 @@ export function initJarvis(A, stage) {
     else if (p.kind === "report") { o.agent_id = p.agent_id; o.jours = p.jours; }
     else if (p.kind === "report_now") o.rapport = p.type;
     else if (p.kind === "oubli") o.id = p.id;
+    else if (p.kind === "connecteur") { o.id = p.id; o.decision = p.ok ? "approuve" : "refuse"; }
     return o; };
   // Résultat d'une action exécutée : consigné dans le fil (type « action ») pour que Jarvis retrouve ses engagements et leur issue.
   const actionLine = (p, ok, extra) => { const d = journalDetail(p), parts = [d.kind, d.type, d.rids?.length ? `${d.rids.length} fiche(s)` : "", d.champs?.length ? `champs ${d.champs.join("/")}` : "", d.titre ? `« ${d.titre} »` : "", d.texte ? `« ${d.texte} »` : "", d.rapport || "", d.id ? `souvenir ${d.id}` : "", d.mode ? `mode ${d.mode}` : "", extra?.erreur ? `erreur : ${extra.erreur}` : ""].filter(Boolean); return `[Action ${ok ? "exécutée" : "en échec"}] ` + parts.join(" · "); };
@@ -444,6 +446,14 @@ export function initJarvis(A, stage) {
       else if (p.kind === "crm") { const r = await crmExec(p.a); say(r.ok ? `C'est fait : ${plural(r.ok, "fiche", "fiches")} ${CRM_LAB[p.a.type]}${r.same ? `, ${r.same} déjà à jour` : ""}${r.ko ? `, ${r.ko} refusée${r.ko > 1 ? "s" : ""} (${r.raisons.join(" ; ")})` : ""}.` : `Aucune fiche n'a pu être ${CRM_LAB[p.a.type]} : ${r.raisons.join(" ; ") || (r.same ? "elles étaient déjà à jour" : "refusé")}.`); }
       else if (p.kind === "fin") { const n = await finExec(p.a); say(n ? `C'est fait : ${n} ${FIN_LAB[p.a.type]}.` : "Rien n'a été modifié : les éléments étaient déjà à jour ou introuvables."); }
       else if (p.kind === "report_now") { await call("ai-company", { action: "report_now", type: p.type }); say(`Le rapport ${p.type} est généré et envoyé.`); }
+      else if (p.kind === "connecteur") {
+        if (!p.ok) { const r = await A.sb.rpc("ai_connector_demande_decider", { p_id: p.id, p_ok: false, p_motif: "Refusé par le Président via Jarvis" }); if (r.error) throw new Error(r.error.message); say("Demande refusée."); }
+        else {
+          const r = await A.sb.rpc("ai_connector_demande_decider", { p_id: p.id, p_ok: true, p_motif: "Approuvé par le Président via Jarvis (je confirme)" }); if (r.error) throw new Error(r.error.message);
+          const x = await call("ai-connectors", { action: "executer", demande_id: p.id });
+          say(x.lien && x.transaction_id ? `Lien de paiement créé pour ${x.montant} FCFA : ${x.lien} . Transmettez-le au client ; le statut sera mis à jour dès le paiement.` : x.evenement ? `Rendez-vous créé dans l'agenda${x.lien ? " : " + x.lien : ""}.` : "Demande exécutée.");
+        }
+      }
       else if (p.kind === "oubli") { const r = await A.sb.rpc("ai_jarvis_oublier", { p_id: p.id }); if (r.error) throw new Error(r.error.message); memCache = null; say("C'est oublié. Le souvenir est archivé : vous pouvez le restaurer dans l'onglet Mémoire."); }
       else { const sentAt = Date.now() - 2000; await call("ai-company", { action: "instruction", contenu: p.texte, origine: p.origine || "jarvis" }); say("Instruction transmise au directeur général. Je vous lis sa réponse dès qu'elle arrive."); watchDg(sentAt); }
       journal(p, true);

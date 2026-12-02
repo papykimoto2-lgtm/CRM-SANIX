@@ -8,6 +8,7 @@
 //   Le CRM ne lit QUE ces fils (identifiants conservés à l'envoi) : jamais le reste de la boîte. Une connexion plus ancienne (envoi + en-têtes seulement) continue de
 //   fonctionner : elle détecte les réponses sans en lire le texte, jusqu'à la reconnexion de Gmail.
 
+import { SCOPES_AGENDA } from "./agenda.ts";
 export const SCOPE_LECTURE = "https://www.googleapis.com/auth/gmail.readonly";
 export const GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send " + SCOPE_LECTURE;
 export const LIMITE_PAR_JOUR = 100;          // plafond d'envois par 24 h (Gmail : 500 pour un compte gratuit) : protège d'une boucle ou d'une erreur
@@ -273,9 +274,10 @@ async function formPost(d: Deps, url: string, form: Record<string, string>) {
 }
 const redirectUri = (d: Deps) => d.env("SUPABASE_URL").replace(/\/$/, "") + "/functions/v1/crm-gmail";
 
-export async function connectUrl(d: Deps, uid: string): Promise<string> {
+/** avecAgenda : demande aussi les droits Google Agenda (disponibilités et création de rendez-vous) ; refuser l'Agenda n'empêche pas la connexion de Gmail. */
+export async function connectUrl(d: Deps, uid: string, avecAgenda = false): Promise<string> {
   const state = await signState({ uid, exp: d.now().getTime() + 10 * 60_000 }, d.env("GMAIL_TOKEN_KEY"));
-  const q = new URLSearchParams({ client_id: d.env("GOOGLE_CLIENT_ID"), redirect_uri: redirectUri(d), response_type: "code", scope: GMAIL_SCOPES,
+  const q = new URLSearchParams({ client_id: d.env("GOOGLE_CLIENT_ID"), redirect_uri: redirectUri(d), response_type: "code", scope: GMAIL_SCOPES + (avecAgenda ? " " + SCOPES_AGENDA : ""),
     access_type: "offline", prompt: "consent", state });
   return "https://accounts.google.com/o/oauth2/v2/auth?" + q.toString();
 }
@@ -305,7 +307,7 @@ export async function handleCallback(d: Deps, params: URLSearchParams): Promise<
   }
 }
 
-async function accessToken(d: Deps): Promise<{ token: string; email: string }> {
+export async function accessToken(d: Deps): Promise<{ token: string; email: string }> {
   const acc = await d.store.getAccount();
   if (!acc) throw new GmailError(409, "Gmail n'est pas connecté");
   const refresh = await decryptToken(acc.token_enc, d.env("GMAIL_TOKEN_KEY"));

@@ -201,6 +201,11 @@ function textOf(m) {
   return m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
 }
 
+// functions/_shared/agenda.ts
+var SCOPE_AGENDA_EVENTS = "https://www.googleapis.com/auth/calendar.events";
+var SCOPE_AGENDA_FREEBUSY = "https://www.googleapis.com/auth/calendar.freebusy";
+var SCOPES_AGENDA = SCOPE_AGENDA_EVENTS + " " + SCOPE_AGENDA_FREEBUSY;
+
 // functions/_shared/gmail.ts
 var SCOPE_LECTURE = "https://www.googleapis.com/auth/gmail.readonly";
 var GMAIL_SCOPES = "https://www.googleapis.com/auth/gmail.send " + SCOPE_LECTURE;
@@ -1292,6 +1297,8 @@ function activityFor(tool, input) {
     case "rechercher_web":
       return "recherche_prospects";
     case "get_prospect":
+    case "consulter_paiements":
+    case "proposer_lien_paiement":
     case "rappeler_equipe":
     case "lire_echanges_prospect":
     case "memoriser_recherche":
@@ -1317,6 +1324,8 @@ function activityFor(tool, input) {
     case "schedule_followup":
       return input?.canal === "telephone" ? "appel_telephonique" : "planification_rdv";
     case "list_free_slots":
+    case "consulter_agenda":
+    case "proposer_rdv_agenda":
       return "planification_rdv";
     case "book_appointment":
       return input?.mode === "telephone" ? "appel_telephonique" : "planification_rdv";
