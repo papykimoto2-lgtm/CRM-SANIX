@@ -115,7 +115,7 @@ async function sendTemplate(d, op, i) {
     type: "template",
     template: { name: template, language: { code: lang }, ...params.length ? { components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } : {} }
   };
-  const base = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };
+  const base = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id ?? null, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };
   const r = await poster(d, phoneId, token, payload);
   if (!r.ok) {
     await d.store.insertMessage({ ...base, status: "echec", error: r.message });
