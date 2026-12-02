@@ -4,22 +4,8 @@ import { sendTemplate, sendText, normPhone, FENETRE_MS, WaError } from "../_shar
 import { deps } from "../_shared/wacrm_store.ts";
 import { GmailError, sendMail } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
-import { canalAuto, canauxDisponibles, emailValide, telValide, lienFacture, LIBELLE_NIVEAU, messageEmail, retardJours, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
+import { canalAuto, canauxDisponibles, emailValide, telValide, lienFacture, LIBELLE_NIVEAU, LIBELLE_RELANCE, logicielDe, messageEmail, messageRelance, MODELES_RELANCE, palierDu, palierEnvoyable, PALIERS_RELANCE, retardJours, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg, type Palier } from "../_shared/facture_envoi.ts";
 
-const PALIERS = [15,30,45,60,90] as const;
-const MODELES: Record<number,string> = {
-  15:"sanix_recouvrement_j15", 30:"sanix_recouvrement_j30", 45:"sanix_recouvrement_j45",
-  60:"sanix_recouvrement_j60", 90:"sanix_recouvrement_j90"
-};
-// Préavis WhatsApp : mêmes étapes et mêmes mots que le bandeau du logiciel client (J+15 avertissement/support · J+30 lecture seule · J+45 création bloquée · J+60 licence suspendue · J+90 recouvrement).
-const AIDE=" Erreur ou litige : contestez sous 5 jours ouvrés. Échéancier : demande écrite à la comptabilité.";
-const FR: Record<number,(v:any)=>string> = {
-  15:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 15 jours : avertissement, support suspendu. Prochaine étape le ${v.prochaine} : mode lecture seule.${AIDE} Le logiciel reste pleinement utilisable, aucune donnée n'est supprimée. SANIX AFRICA.`,
-  30:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 30 jours : mode lecture seule. Prochaine étape le ${v.prochaine} : création de documents bloquée.${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
-  45:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 45 jours : création de documents bloquée. Prochaine étape le ${v.prochaine} : licence suspendue (export seul).${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
-  60:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 60 jours : licence suspendue (export seul). Prochaine étape le ${v.prochaine} : recouvrement (injonction de payer).${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
-  90:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 90 jours : recouvrement (injonction de payer). Contactez immédiatement notre Direction pour une dernière tentative amiable.${AIDE} SANIX AFRICA.`
-};
 const fail=(req:Request,e:unknown)=>e instanceof HttpError||e instanceof WaError||e instanceof GmailError?json(req,{error:e.message},e.status):(console.error("crm-recouvrement",errMsg(e)),json(req,{error:"Erreur interne"},500));
 const clean=(v:unknown,n=180)=>String(v??"").trim().slice(0,n);
 const day=(n:number)=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
@@ -58,32 +44,6 @@ async function payment(b:any,op:any){
  if(error) throw new HttpError(409,error.message);
  return data;
 }
-async function sendStage(f:any,palier:number,op:any){
- if(!PALIERS.includes(palier as any)) throw new HttpError(400,"Palier inconnu.");
- const joursRetard=Math.floor((Date.now()-Date.parse(f.date_echeance+"T00:00:00Z"))/864e5);
- if(joursRetard<palier||palier<=Number(f.dernier_palier||0)) throw new HttpError(409,"Ce palier n'est pas encore dû ou a déjà été traité.");
- if(!f.whatsapp_consent||!f.whatsapp_phone) throw new HttpError(409,"Consentement WhatsApp ou numéro manquant.");
- const {data:client}=await db().from("crm_records").select("rid,data").eq("entity","clients").eq("rid",f.client_rid).is("deleted_at",null).maybeSingle();
- if(!client) throw new HttpError(404,"Fiche client introuvable.");
- const {data:reservation,error:reserveError}=await db().rpc("crm_recouvrement_reserver_relance",{p_facture_id:f.id,p_palier:palier,p_modele:MODELES[palier],p_user_id:op?.user_id??null});
- if(reserveError) throw new HttpError(409,reserveError.message);
- const nom=clean(client.data?.nom||"Client",100), reste=Number(f.montant_ttc)-Number(f.montant_regle);
- const next=palier===90?null:day((palier===60?30:15));
- const vars=[nom,f.numero,String(reste),next||""].filter(Boolean);
- const preview=FR[palier]({nom,numero:f.numero,reste:reste.toLocaleString("fr-FR"),prochaine:next||"immédiatement"});
- let result:any;
- try {
-  result=await sendTemplate(deps,{user_id:op?.user_id??null,nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
- } catch(e) {
-  await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e),contenu:preview}).eq("id",reservation);
-  throw e;
- }
- const {error}=await db().from("crm_recouvrement_relances").update({contenu:preview,statut:"envoye",wa_message_id:result.wa_message_id,date_prochaine_etape:next,envoye_par:op?.user_id||null,sent_at:new Date().toISOString()}).eq("id",reservation);
- if(error) throw new Error(error.message);
- await db().from("crm_recouvrement_factures").update({dernier_palier:palier,prochaine_relance_at:next?new Date(next+"T09:00:00Z").toISOString():null,updated_at:new Date().toISOString()}).eq("id",f.id);
- return {ok:true,wa_message_id:result.wa_message_id,preview,next};
-}
-
 // ───────────── Envoi de la facture au client (e-mail / WhatsApp) ─────────────
 const BASE_OK=/^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/;
 async function baseLien(b?:string){
@@ -101,7 +61,7 @@ async function dernierLien(fid:string){
  const {data}=await db().from("crm_facture_liens").select("id,token,expire_at").eq("facture_id",fid).gt("expire_at",new Date(Date.now()+7*864e5).toISOString()).order("created_at",{ascending:false}).limit(1).maybeSingle();
  return data as {id:string;token:string;expire_at:string}|null;
 }
-const msgVars=(f:any,client:any,url:string)=>({nom:clean(client?.data?.nom||"Client",100),numero:f.numero,reste:Number(f.montant_ttc)-Number(f.montant_regle),echeance:String(f.date_echeance),lien:url});
+const msgVars=(f:any,client:any,url:string)=>({nom:clean(client?.data?.nom||"Client",100),numero:f.numero,reste:Number(f.montant_ttc)-Number(f.montant_regle),echeance:String(f.date_echeance),lien:url,logiciel:logicielDe(f.designation)});
 /** Saisie des contacts du client depuis le registre : fiche client (e-mail, téléphone) + consentement WhatsApp (valable pour toutes ses factures). */
 async function enregistrerContacts(b:any,op:any){
  const {f}=await chargerFacture(clean(b.facture_id,60));
@@ -136,18 +96,27 @@ async function preparerFacture(b:any,op:any){
   if(error) throw new Error(error.message); lien=data as any;
  }
  const url=lienFacture(base,lien!.token), v=msgVars(f,client,url);
- const em=messageEmail(v,Date.now(),await premierEnvoi(f.id)); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),contact:{email:contact.email,phone:contact.phone,consent:contact.whatsapp_consent},email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
+ const em=messageEmail(v,Date.now(),await premierEnvoi(f.id)); const retard=retardJours(f.date_echeance), dernier=Number(f.dernier_palier||0);
+ const relances=PALIERS_RELANCE.map(p=>({palier:p,libelle:LIBELLE_RELANCE[p],envoyable:palierEnvoyable(p,retard,dernier),deja:p<=dernier,email:{subject:messageRelance(p,v,"email").subject,body:messageRelance(p,v,"email").body},whatsapp:{texte:messageRelance(p,v,"whatsapp").body,modele:MODELES_RELANCE[p]}}));
+ return {lien_id:lien!.id,url,relances,palier_du:palierDu(retard,dernier),dernier_palier:dernier,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),contact:{email:contact.email,phone:contact.phone,consent:contact.whatsapp_consent},email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
 }
-type Msg={objet:string|null;corps:string;params:string[]|null};
-/** Compose le message EXACT (objet, texte, variables) qui sera envoyé : c'est ce texte que la Direction voit avant l'envoi. */
-async function composer(factureId:string,canal:Canal){
+type Msg={objet:string|null;corps:string;params:string[]|null;modele:string|null;palier:number|null};
+/** Compose le message EXACT (objet, texte, variables) qui sera envoyé : c'est ce texte que la Direction voit avant l'envoi.
+ *  `palier` absent : envoi de la facture ; `palier` 15…90 : relance de recouvrement correspondant au retard (texte de la Direction). */
+async function composer(factureId:string,canal:Canal,palier?:number|null){
  const {f,client,contact}=await chargerFacture(factureId);
  if(!["impayee","partielle"].includes(f.statut)) throw new HttpError(409,"Cette facture n'est plus à régler : rien à envoyer.");
  if(!canauxDisponibles(contact).includes(canal)) throw new HttpError(409,canal==="email"?"Aucune adresse e-mail valide sur la fiche client.":"WhatsApp : numéro valide et consentement du client requis.");
  const lien=await dernierLien(f.id); if(!lien) throw new HttpError(409,"Aucun instantané valide de la facture : ouvrez le registre pour le générer.");
  const base=await baseLien(); if(!base) throw new HttpError(409,"Adresse publique du CRM inconnue.");
  const v=msgVars(f,client,lienFacture(base,lien.token)), dest=canal==="email"?contact.email.trim():normPhone(contact.phone);
- const msg:Msg=canal==="email"?(()=>{const m=messageEmail(v,Date.now(),true);return {objet:m.subject,corps:m.body,params:null};})():{objet:null,corps:texteWhatsapp(v),params:varsWhatsapp(v)};
+ let msg:Msg;
+ if(palier){
+  const retard=retardJours(f.date_echeance), dernier=Number(f.dernier_palier||0);
+  if(!palierEnvoyable(palier,retard,dernier)) throw new HttpError(409,`La relance J+${palier} n'est pas envoyable : retard de ${retard} jour(s), dernier palier traité J+${dernier}.`);
+  const r=messageRelance(palier as Palier,v,canal);
+  msg=canal==="email"?{objet:r.subject,corps:r.body,params:null,modele:null,palier}:{objet:null,corps:r.body,params:r.vars,modele:MODELES_RELANCE[palier as Palier],palier};
+ }else msg=canal==="email"?(()=>{const m=messageEmail(v,Date.now(),true);return {objet:m.subject,corps:m.body,params:null,modele:null,palier:null};})():{objet:null,corps:texteWhatsapp(v),params:varsWhatsapp(v),modele:MODELE_WA_FACTURE,palier:null};
  return {f,lien,dest,msg};
 }
 /** Expédie le message tel quel et journalise (envoyé ou échec). */
@@ -158,40 +127,89 @@ async function expedier(f:any,lienId:string,canal:Canal,dest:string,msg:Msg,mode
   else{
    const last=await deps.store.lastInboundAt(dest);
    if(op?.user_id&&last&&Date.now()-Date.parse(last)<FENETRE_MS) await sendText(deps,{user_id:op.user_id,nom:actor.nom},{client_rid:f.client_rid,to:dest,text:msg.corps});
-   else await sendTemplate(deps,actor,{client_rid:f.client_rid,to:dest,template:MODELE_WA_FACTURE,lang:"fr",params:msg.params||[],preview:msg.corps,consent:true});
+   else await sendTemplate(deps,actor,{client_rid:f.client_rid,to:dest,template:msg.modele||MODELE_WA_FACTURE,lang:"fr",params:msg.params||[],preview:msg.corps,consent:true});
   }
  }catch(e){
-  await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lienId,canal,mode,destinataire:dest,statut:"echec",erreur:errMsg(e).slice(0,300),envoye_par:op?.user_id??null});
+  await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lienId,canal,mode,destinataire:dest,statut:"echec",erreur:errMsg(e).slice(0,300),envoye_par:op?.user_id??null,palier:msg.palier});
   throw e;
  }
- await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lienId,canal,mode,destinataire:dest,statut:"envoye",envoye_par:op?.user_id??null});
+ await db().from("crm_facture_envois").insert({facture_id:f.id,lien_id:lienId,canal,mode,destinataire:dest,statut:"envoye",envoye_par:op?.user_id??null,palier:msg.palier});
  return {ok:true,canal,destinataire:dest};
 }
-/** Envoi manuel : l'opérateur a vu l'aperçu dans la fenêtre d'envoi et clique sur « Envoyer maintenant ». */
-async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automatique",op:any){
- const c=await composer(factureId,canal);
- return expedier(c.f,c.lien.id,canal,c.dest,c.msg,mode,op);
+const prochaine=(p:number)=>p===90?null:day(p===60?30:15);
+/** Réserve le palier (anti double envoi), envoie le message tel quel, puis met à jour l'historique des relances et le dernier palier traité. */
+async function envoyerMessage(f:any,lienId:string,canal:Canal,dest:string,msg:Msg,mode:"manuel"|"automatique",op:any){
+ let rid:string|null=null;
+ if(msg.palier){
+  const {data,error}=await db().rpc("crm_recouvrement_reserver_relance",{p_facture_id:f.id,p_palier:msg.palier,p_modele:msg.modele||MODELES_RELANCE[msg.palier as Palier],p_user_id:op?.user_id??null});
+  if(error) throw new HttpError(409,error.message); rid=data as string;
+ }
+ try{
+  const r=await expedier(f,lienId,canal,dest,msg,mode,op);
+  if(rid) await terminerPalier(f,msg.palier!,rid,canal,msg.corps,op);
+  return r;
+ }catch(e){
+  if(rid) await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e).slice(0,300),contenu:msg.corps}).eq("id",rid);
+  throw e;
+ }
+}
+async function terminerPalier(f:any,palier:number,rid:string,canal:string,corps:string,op:any){
+ const next=prochaine(palier);
+ await db().from("crm_recouvrement_relances").update({canal,contenu:corps,statut:"envoye",date_prochaine_etape:next,envoye_par:op?.user_id||null,sent_at:new Date().toISOString()}).eq("id",rid);
+ await db().from("crm_recouvrement_factures").update({dernier_palier:palier,prochaine_relance_at:next?new Date(next+"T09:00:00Z").toISOString():null,updated_at:new Date().toISOString()}).eq("id",f.id);
+}
+/** Envoi manuel (bouton « Envoyer maintenant ») : l'opérateur a vu l'aperçu. `palier` : relance de recouvrement. */
+async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automatique",op:any,palier?:number|null){
+ const c=await composer(factureId,canal,palier);
+ return envoyerMessage(c.f,c.lien.id,canal,c.dest,c.msg,mode,op);
+}
+/** « Un par un (manuel) » : l'opérateur a envoyé lui-même depuis sa messagerie / WhatsApp : on le consigne (et le palier de relance). */
+async function consignerManuel(factureId:string,canal:Canal,palier:number|null,op:any){
+ const c=await composer(factureId,canal,palier);
+ let rid:string|null=null;
+ if(c.msg.palier){
+  const {data,error}=await db().rpc("crm_recouvrement_reserver_relance",{p_facture_id:c.f.id,p_palier:c.msg.palier,p_modele:c.msg.modele||MODELES_RELANCE[c.msg.palier as Palier],p_user_id:op.user_id});
+  if(error) throw new HttpError(409,error.message); rid=data as string;
+ }
+ await db().from("crm_facture_envois").insert({facture_id:c.f.id,lien_id:c.lien.id,canal,mode:"manuel",destinataire:c.dest,statut:"envoye",envoye_par:op.user_id,palier:c.msg.palier});
+ if(rid) await terminerPalier(c.f,c.msg.palier!,rid,"manuel",c.msg.corps,op);
 }
 /** Envoi automatique AVEC validation : le message exact est mis en file, rien ne part avant l'accord de la Direction. */
-async function mettreEnFile(factureId:string,canal:Canal){
- const c=await composer(factureId,canal);
- const {error}=await db().from("crm_facture_file").insert({facture_id:c.f.id,lien_id:c.lien.id,canal,destinataire:c.dest,objet:c.msg.objet,corps:c.msg.corps,params:c.msg.params,reste:Number(c.f.montant_ttc)-Number(c.f.montant_regle)});
+async function mettreEnFile(factureId:string,canal:Canal,palier?:number|null){
+ const c=await composer(factureId,canal,palier);
+ const {error}=await db().from("crm_facture_file").insert({facture_id:c.f.id,lien_id:c.lien.id,canal,destinataire:c.dest,objet:c.msg.objet,corps:c.msg.corps,params:c.msg.params,reste:Number(c.f.montant_ttc)-Number(c.f.montant_regle),type_message:palier?"relance":"facture",palier:palier||null,modele:c.msg.modele});
  if(error&&error.code!=="23505") throw new Error(error.message);
 }
-/** La Direction valide : envoi du texte exact qu'elle a lu (jamais recomposé). Périmé si la facture a changé entre-temps. */
+/** La Direction valide : envoi du texte exact qu'elle a lu (jamais recomposé). Périmé si la facture ou le palier a changé entre-temps. */
 async function envoyerDeLaFile(id:string,op:any){
  const {data:q}=await db().from("crm_facture_file").select("*").eq("id",id).maybeSingle();
  if(!q) throw new HttpError(404,"Message introuvable.");
  if(q.statut!=="a_valider") throw new HttpError(409,"Ce message n'est plus en attente.");
  const {f}=await chargerFacture(q.facture_id);
  const maj=(patch:any)=>db().from("crm_facture_file").update({...patch,decide_par:op.user_id,decide_at:new Date().toISOString()}).eq("id",id);
- if(!["impayee","partielle"].includes(f.statut)||Number(f.montant_ttc)-Number(f.montant_regle)!==Number(q.reste)){
-  await maj({statut:"periime"}); throw new HttpError(409,"La facture a changé depuis la préparation du message (paiement ou statut) : message annulé, un nouveau sera préparé.");
- }
+ const perime=!["impayee","partielle"].includes(f.statut)||Number(f.montant_ttc)-Number(f.montant_regle)!==Number(q.reste)||(q.palier&&!palierEnvoyable(q.palier,retardJours(f.date_echeance),Number(f.dernier_palier||0)));
+ if(perime){await maj({statut:"periime"}); throw new HttpError(409,"La facture a changé depuis la préparation du message (paiement, statut ou relance déjà envoyée) : message annulé, un nouveau sera préparé.");}
  try{
-  const r=await expedier(f,q.lien_id,q.canal as Canal,q.destinataire,{objet:q.objet,corps:q.corps,params:q.params},"automatique",op);
+  const r=await envoyerMessage(f,q.lien_id,q.canal as Canal,q.destinataire,{objet:q.objet,corps:q.corps,params:q.params,modele:q.modele,palier:q.palier},"automatique",op);
   await maj({statut:"envoye",erreur:null}); return r;
  }catch(e){await db().from("crm_facture_file").update({erreur:errMsg(e).slice(0,300)}).eq("id",id); throw e;}
+}
+/** Relances de recouvrement automatiques : palier dû selon le retard, canal configuré ; avec validation → message mis en file, sinon envoi direct. Une relance rejetée/en attente/envoyée pour un palier n'est pas re-préparée. */
+async function relancesAuto(canalCfg:CanalCfg,validation:boolean){
+ let envoyees=0,ignorees=0,erreurs=0,preparees=0;
+ for(const f of await listFactures() as any[]){
+  if(!["impayee","partielle"].includes(f.statut)||Number(f.montant_regle)>=Number(f.montant_ttc)) continue;
+  const palier=palierDu(retardJours(f.date_echeance),Number(f.dernier_palier||0)); if(!palier) continue;
+  try{
+   const {count}=await db().from("crm_facture_file").select("id",{count:"exact",head:true}).eq("facture_id",f.id).eq("palier",palier).in("statut",["a_valider","rejete","envoye"]);
+   if((count??0)>0){ignorees++;continue;}
+   const {contact}=await chargerFacture(f.id); const canal=canalAuto(canalCfg,contact);
+   if(!canal){ignorees++;continue;}
+   if(validation){await mettreEnFile(f.id,canal,palier);preparees++;}
+   else{await envoyerFacture(f.id,canal,"automatique",null,palier);envoyees++;}
+  }catch(e){erreurs++;console.error("relance auto",f.id,errMsg(e));}
+ }
+ return {envoyees,ignorees,erreurs,preparees};
 }
 /** Passage automatique : factures impayées avec instantané, jamais envoyées, selon le canal configuré. */
 async function envoiAutoFactures(canalCfg:CanalCfg,validation:boolean){
@@ -224,15 +242,9 @@ Deno.serve(async req=>{
    if(h<debut||h>=debut+8) return json(req,{ok:true,statut:"hors_horaire",sent:0,skipped:0,errors:0});
    const auto=cfg?.facture_auto===true?await envoiAutoFactures((cfg.facture_canal||"email") as CanalCfg,cfg.facture_validation!==false):{factures_a_valider:0,factures_envoyees:0,factures_ignorees:0,factures_erreurs:0};
    if(!cfg?.actif||cfg.mode_envoi!=="automatique") return json(req,{ok:true,statut:"pause",sent:0,skipped:0,errors:0,...auto});
-   const rows=await listFactures(); let sent=0,skipped=0,errors=0;
-   for(const f of rows){
-    if(!["impayee","partielle"].includes(f.statut)||f.montant_regle>=f.montant_ttc) continue;
-    const days=Math.floor((Date.now()-Date.parse(f.date_echeance+"T00:00:00Z"))/864e5);
-    const palier=[...PALIERS].reverse().find(p=>days>=p&&p>Number(f.dernier_palier||0));
-    if(!palier) continue;
-    try{await sendStage(f,palier,null);sent++;}catch(e){errors++;console.error("relance facture",f.id,errMsg(e));}
-   }
-   return json(req,{ok:true,sent,skipped,errors,...auto});
+   const rel=await relancesAuto((cfg.facture_canal||"email") as CanalCfg,cfg.facture_validation!==false);
+   const sent=rel.envoyees, skipped=rel.ignorees, errors=rel.erreurs;
+   return json(req,{ok:true,sent,skipped,errors,relances_a_valider:rel.preparees,...auto});
   }
   const op=await requireOperator(req);
   if(!["direction","admin"].includes(op.role)) throw new HttpError(403,"Accès au recouvrement réservé à la Direction et à l administration.");
@@ -260,7 +272,7 @@ Deno.serve(async req=>{
    const avecLien=new Set((lk.data??[]).map((x:any)=>x.facture_id)); const dernier=new Map<string,any>();
    for(const e of (ev.data??[]) as any[]) if(!dernier.has(e.facture_id)) dernier.set(e.facture_id,e);
    for(const x of factures as any[]){x.a_lien=avecLien.has(x.id);x.dernier_envoi=dernier.get(x.id)??null;}
-   const {data:file}=await db().from("crm_facture_file").select("id,facture_id,canal,destinataire,objet,corps,reste,erreur,created_at").eq("statut","a_valider").order("created_at",{ascending:true}).limit(100);
+   const {data:file}=await db().from("crm_facture_file").select("id,facture_id,canal,destinataire,objet,corps,reste,erreur,created_at,type_message,palier").eq("statut","a_valider").order("created_at",{ascending:true}).limit(100);
    const {data:rows,error}=await db().from("crm_records").select("rid,data").eq("entity","clients").is("deleted_at",null).order("updated_at",{ascending:false}).limit(1500);
    if(error) throw new Error(error.message);
    const clients=(rows??[]).map((x:any)=>({rid:x.rid,nom:String(x.data?.nom||""),phone:String(x.data?.phone||""),email:String(x.data?.email||"")})).filter((x:any)=>x.nom);
@@ -269,8 +281,7 @@ Deno.serve(async req=>{
   if(action==="contact_save") return json(req,await enregistrerContacts(b,op));
   if(action==="invoice_manual_log"){   // « Un par un (manuel) » : l'opérateur a envoyé lui-même depuis sa messagerie / WhatsApp : on le consigne
    if(!["email","whatsapp"].includes(String(b.canal))) throw new HttpError(400,"Canal inconnu.");
-   const c=await composer(clean(b.facture_id,60),b.canal as Canal);
-   await db().from("crm_facture_envois").insert({facture_id:c.f.id,lien_id:c.lien.id,canal:b.canal,mode:"manuel",destinataire:c.dest,statut:"envoye",envoye_par:op.user_id});
+   await consignerManuel(clean(b.facture_id,60),b.canal as Canal,Number(b.palier)||null,op);
    return json(req,{ok:true});
   }
   if(action==="queue_send") return json(req,await envoyerDeLaFile(clean(b.id,60),op));
@@ -281,16 +292,11 @@ Deno.serve(async req=>{
   if(action==="invoice_prepare") return json(req,await preparerFacture(b,op));
   if(action==="invoice_send"){
    if(!["email","whatsapp"].includes(String(b.canal))) throw new HttpError(400,"Canal inconnu.");
-   return json(req,await envoyerFacture(clean(b.facture_id,60),b.canal as Canal,"manuel",op));
+   return json(req,await envoyerFacture(clean(b.facture_id,60),b.canal as Canal,"manuel",op,Number(b.palier)||null));
   }
   if(action==="create") return json(req,{facture:await createFacture(b,op)});
   if(action==="payment") return json(req,{facture:await payment(b,op)});
-  if(action==="send_stage"){
-   const {data:f,error}=await db().from("crm_recouvrement_factures").select("*").eq("id",clean(b.facture_id,60)).maybeSingle();
-   if(error||!f) throw new HttpError(404,"Facture introuvable.");
-   if(!["impayee","partielle"].includes(f.statut)) throw new HttpError(409,"Cette facture ne nécessite plus de relance.");
-   return json(req,await sendStage(f,Number(b.palier),op));
-  }
+  if(action==="send_stage") return json(req,await envoyerFacture(clean(b.facture_id,60),"whatsapp","manuel",op,Number(b.palier)));   // ancien bouton « Préavis J+N » (WhatsApp)
   throw new HttpError(400,"Action inconnue.");
  }catch(e){return fail(req,e);}
 });

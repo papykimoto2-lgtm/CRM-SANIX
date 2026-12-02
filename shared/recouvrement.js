@@ -117,12 +117,12 @@
   for(var f of state.factures){if(!['impayee','partielle'].includes(f.statut)||f.a_lien)continue;try{await api('invoice_prepare',{facture_id:f.id,html:snapshot(f.numero),base:base()});f.a_lien=true;}catch(e){}}
  }
  var CANAL_LIB={email:'E-mail',whatsapp:'WhatsApp'};
- var sel={canal:'',mode:'direct'};
+ var sel={canal:'',mode:'direct',type:'facture',palier:0};
  var gmailOk=function(){return typeof gmailConnecte==='function'&&gmailConnecte();};
  var waOk=function(){return typeof waConfigure==='function'&&waConfigure();};
  var fcfa=function(n){return Math.round(Number(n)||0).toLocaleString('fr-FR')+' FCFA';};
  // Message en attente de validation (envoi automatique avec validation) : texte exact, tel que le client le lira.
- function fileItem(q){var f=state.factures.find(function(x){return x.id===q.facture_id;})||{};return '<div class="msg-file" style="margin-bottom:10px"><div class="msg-sous"><b>'+esc(f.client&&f.client.nom||'Client')+'</b> · '+esc(f.numero||'')+' · '+(q.canal==='email'?'📧 e-mail':'📱 WhatsApp')+' → '+esc(q.destinataire)+' · solde '+fcfa(q.reste)+'</div><div class="msg-apercu">'+(q.objet?'<div><b>Objet :</b> '+esc(q.objet)+'</div>':'')+'<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto">'+esc(q.corps)+'</div></div>'+(q.erreur?'<div class="msg-erreur">⚠️ '+esc(q.erreur)+'</div>':'')+'<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="recouvrementFileEnvoyer(\''+esc(q.id)+'\')">⚡ Envoyer ce message</button><button class="btn btn-outline btn-sm" onclick="recouvrementFileRejeter(\''+esc(q.id)+'\')">Rejeter</button></div></div>';}
+ function fileItem(q){var f=state.factures.find(function(x){return x.id===q.facture_id;})||{};return '<div class="msg-file" style="margin-bottom:10px"><div class="msg-sous"><b>'+esc(f.client&&f.client.nom||'Client')+'</b> · '+esc(f.numero||'')+' · '+(q.type_message==='relance'?'🔔 Relance J+'+q.palier:'📄 Facture')+' · '+(q.canal==='email'?'📧 e-mail':'📱 WhatsApp')+' → '+esc(q.destinataire)+' · solde '+fcfa(q.reste)+'</div><div class="msg-apercu">'+(q.objet?'<div><b>Objet :</b> '+esc(q.objet)+'</div>':'')+'<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto">'+esc(q.corps)+'</div></div>'+(q.erreur?'<div class="msg-erreur">⚠️ '+esc(q.erreur)+'</div>':'')+'<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="recouvrementFileEnvoyer(\''+esc(q.id)+'\')">⚡ Envoyer ce message</button><button class="btn btn-outline btn-sm" onclick="recouvrementFileRejeter(\''+esc(q.id)+'\')">Rejeter</button></div></div>';}
  async function fileEnvoyer(id){if(!confirm('Envoyer ce message au client ?'))return;try{var r=await api('queue_send',{id:id});await load();G.showToast?.('Message envoyé à '+r.destinataire+'.');}catch(e){alert(e.message);await load();}}
  async function fileRejeter(id){if(!confirm('Rejeter ce message ? Il ne sera pas renvoyé automatiquement.'))return;try{await api('queue_reject',{id:id});await load();}catch(e){alert(e.message);}}
  // Fenêtre « Envoyer la facture » : mêmes étapes que la Messagerie commerciale (1 · Canal, 2 · Destinataire, 3 · Message), mêmes modes (Envoi direct / Un par un).
@@ -130,6 +130,7 @@
   var f=state.factures.find(function(x){return x.id===id;});if(!f)return;
   var p;try{p=await api('invoice_prepare',{facture_id:id,html:snapshot(f.numero),base:base()});}catch(e){return alert('Préparation impossible : '+e.message);}
   state.prep=p;state.prepId=id;var ok=p.canaux||[];
+  if(!garder){sel.type=p.palier_du?'relance':'facture';sel.palier=p.palier_du||0;}
   if(!garder||ok.indexOf(sel.canal)<0)sel.canal=ok[0]||'';
   if(sel.canal==='email'&&!gmailOk())sel.mode='manuel';else if(sel.canal==='whatsapp'&&!waOk())sel.mode='manuel';else if(!garder)sel.mode='direct';
   var X='document.getElementById(\'rec-modal-host\').innerHTML=\'\'';
@@ -144,7 +145,7 @@
    '<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input id="rec-c-consent" type="checkbox" '+(p.contact.consent?'checked':'')+' style="margin-top:4px"><span class="text-sm">Le client a expressément accepté de recevoir les notifications WhatsApp de facturation.</span></label>'+
    '<button class="btn btn-outline btn-sm" onclick="recouvrementContactSave(\''+id+'\')">Enregistrer les contacts</button></details>'+
    '<div class="card-header" style="margin-top:10px"><span class="card-title">3 · Message</span></div>'+
-   '<p class="msg-sous" style="margin:0">Type de message : <b>'+esc(p.niveau_libelle||'')+'</b>'+(p.retard>0?' · retard '+p.retard+' j':'')+'</p>'+
+   '<p class="msg-sous" style="margin:0 0 6px">Retard : <b>'+(p.retard>0?p.retard+' j':'aucun')+'</b> · dernier palier traité : <b>'+(p.dernier_palier?'J+'+p.dernier_palier:'aucun')+'</b></p><div id="rec-type"></div>'+
    '<div id="rec-apercu"></div><div id="rec-envoi" style="margin-top:12px"></div>');
   envoiRendu();
  }
@@ -156,11 +157,17 @@
   var note='';
   if(!c)note='<div class="msg-erreur">⚠️ Aucun canal disponible : saisissez les contacts du client ci-dessous.</div>';
   else if(email)note=gmailOk()?(direct?'<div class="msg-note msg-ok">✅ Envoi direct depuis <b>'+esc((typeof _gmail!=='undefined'&&_gmail.etat&&_gmail.etat.email)||'Gmail')+'</b> : le message part sans quitter le CRM et les réponses sont suivies automatiquement.</div>':'<div class="msg-note">Le message s’ouvrira dans votre messagerie, prêt à envoyer : vous appuyez sur « Envoyer ».</div>'):'<div class="msg-note">📧 Gmail n’est pas connecté : le message s’ouvrira dans votre messagerie. <button class="btn btn-outline btn-sm" style="font-size:11px" onclick="gmailConnecter()">🔗 Connecter Gmail</button></div>';
-  else note=direct?'<div class="msg-note msg-ok">⚡ Envoi direct par l’API officielle de WhatsApp, avec le <b>modèle approuvé par Meta « '+esc(p.whatsapp.modele)+' »</b>. Vous suivez « remis », « lu » et les réponses dans la Messagerie.</div>':'<div class="msg-note">WhatsApp : le chat s’ouvre avec le message prêt, vous appuyez sur « Envoyer » dans WhatsApp.'+(waOk()?'':' Pour un envoi direct, configurez l’API (Paramétrage → WhatsApp).')+'</div>';
+  else note=direct?'<div class="msg-note msg-ok">⚡ Envoi direct par l’API officielle de WhatsApp, avec le <b>modèle approuvé par Meta « '+esc((sel.type==='relance'&&sel.palier&&(p.relances||[]).find(function(r){return r.palier===sel.palier;}))?(p.relances.find(function(r){return r.palier===sel.palier;}).whatsapp.modele):p.whatsapp.modele)+' »</b>. Vous suivez « remis », « lu » et les réponses dans la Messagerie.</div>':'<div class="msg-note">WhatsApp : le chat s’ouvre avec le message prêt, vous appuyez sur « Envoyer » dans WhatsApp.'+(waOk()?'':' Pour un envoi direct, configurez l’API (Paramétrage → WhatsApp).')+'</div>';
   var l=document.getElementById('rec-ligne-mode');if(l)l.innerHTML=choix+note;
-  var ap=document.getElementById('rec-apercu');
-  if(ap)ap.innerHTML=c?'<div class="msg-apercu"><div class="msg-sous">Aperçu pour <b>'+esc((state.factures.find(function(x){return x.id===id;})||{client:{}}).client.nom||'')+'</b> ('+esc(email?p.email.to:p.whatsapp.to)+') :</div>'+(email?'<div><b>Objet :</b> '+esc(p.email.subject)+'</div>':'')+'<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto">'+esc(email?p.email.body:p.whatsapp.texte)+'</div></div>':'';
-  var lib=!c?'':direct?(email?'📤 Envoyer la facture depuis Gmail':'⚡ Envoyer la facture par WhatsApp (API)'):(email?'📧 Préparer l’e-mail (un par un)':'📱 Préparer le message WhatsApp (un par un)');
+  var rel=(p.relances||[]).find(function(r){return r.palier===sel.palier;}),isRel=sel.type==='relance'&&rel;
+  var tp=document.getElementById('rec-type');
+  if(tp){var opts=(p.relances||[]).map(function(r){return '<option value="'+r.palier+'" '+(r.palier===sel.palier?'selected':'')+(r.envoyable?'':' disabled')+'>'+esc(r.libelle)+(r.deja?' (déjà traité)':r.envoyable?(r.palier===p.palier_du?' — recommandé':''):' (pas encore dû)')+'</option>';}).join('');
+   tp.innerHTML='<div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn '+(isRel?'btn-outline':'btn-primary')+' btn-sm" style="font-size:11px" onclick="recouvrementType(\'facture\')">📄 Envoyer la facture</button><button class="btn '+(isRel?'btn-primary':'btn-outline')+' btn-sm" style="font-size:11px" '+(p.palier_du?'':'aria-disabled="true"')+' onclick="recouvrementType(\'relance\')">🔔 Relance de recouvrement</button></div>'+
+    (isRel?'<select id="rec-palier" class="form-input" style="margin-bottom:6px" onchange="recouvrementPalier(this.value)">'+opts+'</select><div class="msg-note">Relance adaptée au retard du client : le texte de la Direction pour ce palier, avec un lien vers la facture et la procédure de régularisation.</div>'
+     :(p.palier_du?'<div class="msg-note">ℹ️ Le client a <b>'+p.retard+' jours</b> de retard : la relance <b>J+'+p.palier_du+'</b> est due. Choisissez « 🔔 Relance de recouvrement » pour l’envoyer.</div>':'<div class="msg-note">Facture à jour ou retard inférieur à 15 jours : aucune relance de recouvrement n’est encore due (première relance à J+15).</div>'));}
+  var ap=document.getElementById('rec-apercu'),mo=isRel?rel[email?'email':'whatsapp']:null;
+  if(ap)ap.innerHTML=c?'<div class="msg-apercu"><div class="msg-sous">Aperçu pour <b>'+esc((state.factures.find(function(x){return x.id===id;})||{client:{}}).client.nom||'')+'</b> ('+esc(email?p.email.to:p.whatsapp.to)+') :</div>'+(email?'<div><b>Objet :</b> '+esc(isRel?mo.subject:p.email.subject)+'</div>':'')+'<div style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto">'+esc(isRel?(email?mo.body:mo.texte):(email?p.email.body:p.whatsapp.texte))+'</div></div>':'';
+  var lib=!c?'':isRel?(direct?(email?'📤 Envoyer la relance J+'+sel.palier+' depuis Gmail':'⚡ Envoyer la relance J+'+sel.palier+' par WhatsApp (API)'):(email?'📧 Préparer la relance J+'+sel.palier+' (un par un)':'📱 Préparer la relance J+'+sel.palier+' WhatsApp (un par un)')):direct?(email?'📤 Envoyer la facture depuis Gmail':'⚡ Envoyer la facture par WhatsApp (API)'):(email?'📧 Préparer l’e-mail (un par un)':'📱 Préparer le message WhatsApp (un par un)');
   var e=document.getElementById('rec-envoi');if(e)e.innerHTML=c?'<button class="btn btn-primary" id="rec-envoyer" onclick="recouvrementEnvoiConfirmer(\''+id+'\')">'+lib+'</button>':'';
  }
  function envoiCanal(c){var ok=(state.prep&&state.prep.canaux)||[];
@@ -170,6 +177,8 @@
    var o=document.getElementById('rec-canal-off');if(o&&o.parentNode.querySelectorAll('#rec-canal-off').length>1)o.remove();
    return;}
   sel.canal=c;if(c==='email'&&!gmailOk())sel.mode='manuel';else if(c==='whatsapp'&&!waOk())sel.mode='manuel';else sel.mode='direct';envoiRendu();}
+ function envoiType(t){var p=state.prep;if(!p)return;if(t==='relance'){if(!p.palier_du)return;sel.type='relance';if(!sel.palier||!(p.relances||[]).some(function(r){return r.palier===sel.palier&&r.envoyable;}))sel.palier=p.palier_du;}else sel.type='facture';envoiRendu();}
+ function envoiPalier(v){sel.palier=Number(v);envoiRendu();}
  function envoiMode(m){sel.mode=m;envoiRendu();}
  async function contactSave(id){
   try{await api('contact_save',{facture_id:id,email:document.getElementById('rec-c-mail').value,phone:document.getElementById('rec-c-tel').value,whatsapp_consent:document.getElementById('rec-c-consent').checked});G.showToast?.('Contacts enregistrés.');await load();await envoiModal(id,true);}
@@ -179,17 +188,18 @@
   var c=sel.canal,f=state.factures.find(function(x){return x.id===id;}),p=state.prep;if(!c||!f||!p)return;
   var email=c==='email',direct=sel.mode==='direct'&&(email?gmailOk():waOk());
   if(!direct){   // un par un : la messagerie / WhatsApp s'ouvre avec le message prêt ; l'envoi est consigné après confirmation
-   var txt=email?p.email.body:p.whatsapp.texte;
-   if(email)window.location.href='mailto:'+encodeURIComponent(p.email.to).replace(/%40/g,'@')+'?subject='+encodeURIComponent(p.email.subject)+'&body='+encodeURIComponent(txt);
+   var R=sel.type==='relance'?(p.relances||[]).find(function(r){return r.palier===sel.palier;}):null;
+   var txt=R?(email?R.email.body:R.whatsapp.texte):(email?p.email.body:p.whatsapp.texte),subj=R?R.email.subject:p.email.subject;
+   if(email)window.location.href='mailto:'+encodeURIComponent(p.email.to).replace(/%40/g,'@')+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(txt);
    else{var u='https://wa.me/'+String(p.whatsapp.to).replace(/\D/g,'')+'?text='+encodeURIComponent(txt);if(typeof _openWA==='function')_openWA(u);else window.open(u,'_blank','noopener');}
    var e=document.getElementById('rec-envoi');if(e)e.innerHTML='<div class="msg-note">Message ouvert. Une fois envoyé depuis votre '+(email?'messagerie':'WhatsApp')+', confirmez pour l’enregistrer dans l’historique.</div><button class="btn btn-primary" id="rec-fait" onclick="recouvrementEnvoiFait(\''+id+'\')">✅ C’est envoyé</button>';
    return;
   }
   var btn=document.getElementById('rec-envoyer');if(btn){btn.disabled=true;btn.textContent='Envoi…';}
-  try{var r=await api('invoice_send',{facture_id:id,canal:c});document.getElementById('rec-modal-host').innerHTML='';await load();G.showToast?.('Facture envoyée par '+(email?'e-mail':'WhatsApp')+' à '+r.destinataire+'.');}
+  try{var r=await api('invoice_send',{facture_id:id,canal:c,palier:sel.type==='relance'?sel.palier:null});document.getElementById('rec-modal-host').innerHTML='';await load();G.showToast?.((sel.type==='relance'?'Relance J+'+sel.palier:'Facture')+' envoyée par '+(email?'e-mail':'WhatsApp')+' à '+r.destinataire+'.');}
   catch(e){if(btn){btn.disabled=false;btn.textContent='Réessayer';}alert(e.message);}
  }
- async function envoiFait(id){try{await api('invoice_manual_log',{facture_id:id,canal:sel.canal});document.getElementById('rec-modal-host').innerHTML='';await load();G.showToast?.('Envoi enregistré dans l’historique.');}catch(e){alert(e.message);}}
+ async function envoiFait(id){try{await api('invoice_manual_log',{facture_id:id,canal:sel.canal,palier:sel.type==='relance'?sel.palier:null});document.getElementById('rec-modal-host').innerHTML='';await load();G.showToast?.('Envoi enregistré dans l’historique.');}catch(e){alert(e.message);}}
  async function factureAuto(on){
   if(!!on===!!state.config.facture_auto)return;
   var canal=(document.getElementById('rec-fcanal')||{}).value||state.config.facture_canal||'email';
@@ -203,7 +213,7 @@
   try{var d=await api('config',{update:true,facture_canal:canal,facture_validation:valid});state.config=d.config||state.config;render();G.showToast?.('Réglage enregistré.');}catch(e){alert(e.message);}
  }
  async function load(){if(state.loading)return;state.loading=true;try{var d=await api('list'),c=await api('config');state.factures=d.factures||[];state.clients=d.clients||[];state.file=d.file||[];state.config=c.config||state.config;render();capturer();}catch(e){var el=root();if(el)el.innerHTML='<div class="card"><b>Impossible de charger le recouvrement</b><p class="muted">'+esc(e.message)+'</p><button class="btn btn-primary" onclick="recouvrementLoad()">Réessayer</button></div>';}finally{state.loading=false;}}
- G.recouvrementEnvoi=envoiModal;G.recouvrementCanal=envoiCanal;G.recouvrementMode=envoiMode;G.recouvrementEnvoiFait=envoiFait;G.recouvrementFileEnvoyer=fileEnvoyer;G.recouvrementFileRejeter=fileRejeter;G.recouvrementContactSave=contactSave;G.recouvrementEnvoiConfirmer=envoiConfirmer;G.recouvrementFactureAuto=factureAuto;G.recouvrementFactureCfg=factureCfg;G.recouvrementLoad=load;G.recouvrementFacture=openInvoice;G.recouvrementRenderRows=renderRows;G.recouvrementNew=newInvoice;G.recouvrementCreate=createInvoice;G.recouvrementPayment=paymentModal;G.recouvrementSavePayment=savePayment;G.recouvrementSend=send;G.recouvrementHistory=history;G.recouvrementToggleAuto=toggleAuto;
+ G.recouvrementEnvoi=envoiModal;G.recouvrementCanal=envoiCanal;G.recouvrementType=envoiType;G.recouvrementPalier=envoiPalier;G.recouvrementMode=envoiMode;G.recouvrementEnvoiFait=envoiFait;G.recouvrementFileEnvoyer=fileEnvoyer;G.recouvrementFileRejeter=fileRejeter;G.recouvrementContactSave=contactSave;G.recouvrementEnvoiConfirmer=envoiConfirmer;G.recouvrementFactureAuto=factureAuto;G.recouvrementFactureCfg=factureCfg;G.recouvrementLoad=load;G.recouvrementFacture=openInvoice;G.recouvrementRenderRows=renderRows;G.recouvrementNew=newInvoice;G.recouvrementCreate=createInvoice;G.recouvrementPayment=paymentModal;G.recouvrementSavePayment=savePayment;G.recouvrementSend=send;G.recouvrementHistory=history;G.recouvrementToggleAuto=toggleAuto;
  G.SanixRecouvrement={load:load};
  // Chargement dès que l'écran devient visible, quel que soit le chemin d'accès (onglet, menu, lien direct) ; en plus, filet si « Chargement… » dure trop.
  function watch(){
