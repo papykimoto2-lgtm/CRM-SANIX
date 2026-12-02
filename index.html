@@ -28,7 +28,7 @@ try{var _t=localStorage.getItem("sanix_theme");if(_t&&_t!=="turquoise")document.
 <script src="shared/credit_ia.js" defer></script>
 <script src="shared/renouvellements.js" defer></script>
 <script src="shared/paiements.js" defer></script>
-<script src="shared/recouvrement.js?v=20261202-1" defer></script>
+<script src="shared/recouvrement.js?v=20261202-2" defer></script>
 <script src="shared/strategie.js" defer></script>
 <script src="shared/afaire.js" defer></script>
 <script src="shared/terrain.js" defer></script>
@@ -6798,6 +6798,7 @@ function navigate(view, el) {
   if(view === 'clients') setTimeout(_dupUpdateBtn, 300);
   if(view === 'pipeline') setTimeout(()=>{ populatePipelineFilters(); initPipeline(); }, 60);
   if(view === 'commissions') setTimeout(initCommissions, 50);
+  if(view === 'recouvrement') setTimeout(()=>{ try{ window.recouvrementLoad && window.recouvrementLoad(); }catch(e){ console.error(e); } }, 30);   // quel que soit le chemin d'accès (onglet, menu, lien direct)
   if(view === 'parametrage') setTimeout(initParametrage, 50);
   if(view === 'pipeline') setTimeout(initConversion, 70);
   if(view === 'rapports') setTimeout(initJournal, 70);
