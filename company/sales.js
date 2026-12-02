@@ -240,7 +240,7 @@ function vueRelances(){
   const ra=relanceAuto, carteAuto=ra?html`<div class="card" style="margin-bottom:10px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
       <div><b>${ra.actif?"🤖 Relance automatique active":"⏸ Relance automatique en pause"}</b>
         <div class="small muted">${ra.actif?`Envoi de ${ra.heure_debut} h à ${ra.heure_fin} h, du lundi au vendredi (Abidjan) · ${ra.envoyes_24h} / ${ra.plafond_jour} envoyés sur 24 h · ${ra.en_attente} contact(s) en attente · ${ra.max_envois} e-mails au plus par contact.`:`Rien n'est envoyé automatiquement. ${ra.en_attente} contact(s) seraient relancés.`} S'arrête seule si le contact répond, répond « STOP », ou si l'adresse est invalide.</div></div>
-      ${ra.peut_regler?html`<button class="btn sm" type="button" data-act="sales-relance-auto" data-actif="${ra.actif?"0":"1"}">${ra.actif?"Mettre en pause":"Activer"}</button>`:""}</div>`:"";
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" type="button" data-act="sales-relance-detail">📋 Voir le détail</button>${ra.peut_regler?html`<button class="btn sm" type="button" data-act="sales-relance-auto" data-actif="${ra.actif?"0":"1"}">${ra.actif?"Mettre en pause":"Activer"}</button>`:""}</div></div>`:"";
   return html`${carteAuto}<div class="grid g4" style="margin-bottom:10px">
       <div class="card kpi"><b>${tout.length}</b><span>Contacts relancés par e-mail</span></div>
       <div class="card kpi"><b style="${nb("a_relancer")?"color:var(--danger)":""}">${nb("a_relancer")}</b><span>À relancer maintenant</span></div>
@@ -473,6 +473,31 @@ async function openProspect(id) {
 }
 
 /** Conversation avec un contact : e-mails envoyés (texte complet) et réponses reçues (texte), du plus ancien au plus récent. */
+/** Détail de la relance automatique : file d'attente (ordre et créneau estimé) et historique des relances déjà traitées. */
+async function ouvrirDetailRelanceAuto() {
+  let d; try { d=await q(S.sb.rpc("crm_relance_auto_detail")); } catch(e){ toast(e.message,"bad"); return; }
+  const ra=relanceAuto||{}, plafond=ra.plafond_jour||25, deja=ra.envoyes_24h||0, hd=ra.heure_debut??9, hf=ra.heure_fin??17, file=d?.file??[], hist=d?.historique??[];
+  const ouvre=(ms)=>{ const w=new Date(ms).getUTCDay(); return w>=1&&w<=5; };
+  const creneau=(rang)=>{   // estimation : 5 e-mails par passage de 30 min, plafond par jour, jours ouvrés, heure d'Abidjan (= UTC)
+    const pos=rang-1+deja, jour=Math.floor(pos/plafond), idx=Math.floor((pos%plafond)/5), t=new Date();
+    let cur=Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate());
+    if(!ouvre(cur)||t.getUTCHours()+t.getUTCMinutes()/60>=hf){ do cur+=864e5; while(!ouvre(cur)); }
+    for(let j=0;j<jour;j++){ do cur+=864e5; while(!ouvre(cur)); }
+    return new Date(cur+(hd*60+idx*30)*60000);
+  };
+  const statut=(h)=>h.status==="repondu"?pill("Réponse reçue","#22C55E"):h.status==="echec"?pill("Non envoyée","#EF4444"):pill("Envoyée","#6366f1");
+  const jours=Math.ceil(file.length/plafond);
+  openModal(html`<h3>🤖 Relances automatiques</h3>
+    <p class="small muted">${ra.actif?"Active":"En pause"} · ${hd} h–${hf} h, lundi–vendredi (Abidjan) · ${plafond} par 24 h maximum, 5 par passage de 30 min · ${deja} envoyée(s) sur 24 h · ${file.length} en attente${file.length?` (environ ${jours} jour(s) ouvré(s))`:""}.</p>
+    <h4 style="margin:12px 0 6px">À venir : ordre d'envoi</h4>
+    ${file.length?html`<div class="scroll" style="max-height:38vh"><table class="tbl"><thead><tr><th class="num">#</th><th>Contact</th><th>Dernier e-mail</th><th class="num">Envois</th><th class="num">Retard</th><th>Envoi estimé</th></tr></thead><tbody>
+      ${raw(file.map(f=>html`<tr><td class="num">${f.rang}</td><td><b>${f.nom}</b><div class="small muted">${f.email}</div></td><td class="small">${fmtDT(f.dernier_envoi)}<div class="muted">${f.objet}</div></td><td class="num">${f.envois}</td><td class="num">${f.retard_jours} j</td><td class="small">${ra.actif?"≈ "+fmtDT(creneau(f.rang).toISOString()):"En pause"}</td></tr>`.s).join(""))}
+      </tbody></table></div><p class="small muted">Les créneaux sont une estimation : un contact qui répond, se désinscrit ou dont l'adresse est refusée quitte la file, et les suivants avancent.</p>`:html`<p class="muted">Aucun contact en attente de relance.</p>`}
+    <h4 style="margin:14px 0 6px">Déjà traitées</h4>
+    ${hist.length?html`<div class="scroll" style="max-height:30vh"><table class="tbl"><thead><tr><th>Date</th><th>Contact</th><th>État</th><th>Objet</th></tr></thead><tbody>
+      ${raw(hist.map(h=>html`<tr><td class="small">${fmtDT(h.sent_at)}</td><td><b>${h.nom}</b><div class="small muted">${h.email}</div></td><td>${statut(h)}${h.status==="echec"&&h.error?html`<div class="small muted">${h.error}</div>`:h.status==="repondu"&&h.replied_at?html`<div class="small muted">${fmtDT(h.replied_at)}</div>`:""}</td><td class="small">${h.objet}</td></tr>`.s).join(""))}
+      </tbody></table></div>`:html`<p class="muted">Aucune relance automatique envoyée pour l'instant.</p>`}`);
+}
 async function ouvrirConversation(cle) {
   const lignes=relancesLignes(mails,prospects), l=lignes.find(x=>x.cle===cle); if(!l) return;
   let envois=[], reponses=[], erreurLecture="";
@@ -505,6 +530,7 @@ export async function salesAction(el) {
   if(el.dataset.act==="sales-new") return newProspectForm();
   if(el.dataset.act==="sales-open") return openProspect(id);
   if(el.dataset.act==="sales-conv") return ouvrirConversation(el.dataset.cle);
+  if(el.dataset.act==="sales-relance-detail") return ouvrirDetailRelanceAuto();
   if(el.dataset.act==="sales-relance-auto"){
     const actif=el.dataset.actif==="1";
     if(actif&&!confirm("Activer l'envoi automatique des relances ? Des e-mails partiront de 9 h à 17 h, jours ouvrés, sans validation individuelle."))return;

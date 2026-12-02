@@ -36,6 +36,13 @@ begin
   insert into public.crm_mails(to_email, subject, body, status, sent_by, sent_at, relance_apres_jours) values ('z@ex.com', 'Z', 'x', 'envoye', 'Relance auto', now(), 4);
   if (public.crm_relance_auto_cfg() ->> 'envoyes_24h')::int <> 1 then raise exception 'Compteur des envois automatiques'; end if;
 
+  -- Détail pour l'écran : file triée (le plus en retard d'abord), historique des envois automatiques
+  perform set_config('request.jwt.claim.role', 'authenticated', true); perform set_config('request.jwt.claim.sub', v_dir::text, true);
+  r := public.crm_relance_auto_detail();
+  if jsonb_array_length(r -> 'file') <> 1 or (r -> 'file' -> 0 ->> 'email') <> 'i@ex.com' or (r -> 'file' -> 0 ->> 'rang')::int <> 1 then raise exception 'File attendue : i@ex.com seul (a a répondu) : %', r -> 'file'; end if;
+  if jsonb_array_length(r -> 'historique') <> 1 or (r -> 'historique' -> 0 ->> 'email') <> 'z@ex.com' then raise exception 'Historique attendu : z@ex.com : %', r -> 'historique'; end if;
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+
   -- Droits : candidats et réglages du service refusés à un authentifié ; état pour opérateur ; interrupteur direction seulement
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   perform set_config('request.jwt.claim.sub', v_com::text, true);
