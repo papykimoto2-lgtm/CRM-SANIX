@@ -544,24 +544,24 @@ function canalAuto(cfg, c) {
 var LIBELLE_NIVEAU = { avant: "Envoi de la facture (avant \xE9ch\xE9ance)", rappel: "Rappel courtois", relance: "Relance", ferme: "Relance ferme", dernier: "Dernier avis avant contentieux" };
 var retardJours = (echeance, now = Date.now()) => Math.floor((now - Date.parse(echeance + "T00:00:00Z")) / 864e5);
 var niveauRetard = (j) => j < 0 ? "avant" : j <= 7 ? "rappel" : j < 30 ? "relance" : j < 60 ? "ferme" : "dernier";
-var ETAPES = [[15, "avertissement, support suspendu"], [30, "mode lecture seule"], [45, "cr\xE9ation de documents bloqu\xE9e"], [60, "licence suspendue (export seul)"], [90, "recouvrement (injonction de payer)"]];
+var ETAPES = [[15, "Avertissement, support suspendu"], [30, "Mode lecture seule"], [45, "Cr\xE9ation de documents bloqu\xE9e"], [60, "Licence suspendue (export seul)"], [90, "Recouvrement (injonction de payer)"]];
 var ajouterJours = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 function procedureTexte(v) {
   return [
-    "COMMENT R\xC9GULARISER",
-    `1. Retrouvez la facture ${v.numero} (lien ci-dessus) aupr\xE8s de votre comptabilit\xE9.`,
-    "2. Payez par virement, Mobile Money ou ch\xE8que.",
-    `3. Indiquez la r\xE9f\xE9rence de la facture : ${v.numero}.`,
-    "4. Envoyez la preuve de paiement \xE0 notre comptabilit\xE9 en r\xE9pondant \xE0 ce message.",
+    "1. R\xC9GULARISER",
+    `1. Retrouver la facture ${v.numero} (lien ci-dessus) aupr\xE8s de la comptabilit\xE9.`,
+    "2. Payer par virement, Mobile Money ou ch\xE8que.",
+    `3. Indiquer la r\xE9f\xE9rence de la facture : ${v.numero}.`,
+    "4. Envoyer la preuve \xE0 la comptabilit\xE9 (en r\xE9pondant \xE0 ce message).",
     "",
-    `\xC9TAPES EN CAS DE NON-R\xC8GLEMENT (\xE0 compter de l'\xE9ch\xE9ance du ${dateFr(v.echeance)})`,
+    `2. \xC9TAPES \xC0 VENIR (\xE0 compter de l'\xE9ch\xE9ance du ${dateFr(v.echeance)})`,
     ...ETAPES.map(([j, t]) => `J+${j} (${dateFr(ajouterJours(v.echeance, j))}) : ${t}`),
     "",
-    "AIDE",
-    "- Erreur ou litige : contestez sous 5 jours ouvr\xE9s.",
+    "3. AIDE",
+    "- Erreur ou litige : contester sous 5 jours ouvr\xE9s.",
     "- \xC9ch\xE9ancier : demande \xE9crite \xE0 la comptabilit\xE9.",
     "",
-    "Votre logiciel reste pleinement utilisable. Aucune donn\xE9e n'est supprim\xE9e."
+    "Le logiciel reste pleinement utilisable. Aucune donn\xE9e n'est supprim\xE9e."
   ].join("\n");
 }
 function messageEmail(v, now = Date.now(), premier = true) {
@@ -612,12 +612,13 @@ var MODELES = {
   60: "sanix_recouvrement_j60",
   90: "sanix_recouvrement_j90"
 };
+var AIDE = " Erreur ou litige : contestez sous 5 jours ouvr\xE9s. \xC9ch\xE9ancier : demande \xE9crite \xE0 la comptabilit\xE9.";
 var FR = {
-  15: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA reste impay\xE9e. Nous vous pr\xE9venons que dans 15 jours, votre compte SANIX CRM passera en mode lecture seule. R\xE9gularisez avant le ${v.prochaine} pour \xE9viter cette mesure. Comptabilit\xE9 SANIX.`,
-  30: (v) => `Bonjour ${v.nom}, malgr\xE9 nos pr\xE9c\xE9dentes relances, la facture ${v.numero} reste impay\xE9e. Dans 15 jours, la cr\xE9ation de nouveaux documents dans SANIX CRM sera bloqu\xE9e. Merci de r\xE9gulariser avant le ${v.prochaine} ou de contacter notre comptabilit\xE9. SANIX AFRICA.`,
-  45: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} reste impay\xE9e. Dans 15 jours, votre licence SANIX CRM sera suspendue, avec acc\xE8s limit\xE9 \xE0 l'export de vos donn\xE9es. R\xE9gularisez avant le ${v.prochaine}. SANIX AFRICA.`,
-  60: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} demeure impay\xE9e. Dans 30 jours, votre dossier pourra \xEAtre transmis au service contentieux pour recouvrement. Merci de r\xE9gulariser ou de convenir d'un \xE9ch\xE9ancier avant le ${v.prochaine}. SANIX AFRICA.`,
-  90: (v) => `Bonjour ${v.nom}, dernier avis concernant la facture ${v.numero}, toujours impay\xE9e. Votre dossier est d\xE9sormais susceptible d'\xEAtre transmis au service contentieux pour examen d'une proc\xE9dure de recouvrement. Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative amiable. SANIX AFRICA.`
+  15: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 15 jours : avertissement, support suspendu. Prochaine \xE9tape le ${v.prochaine} : mode lecture seule.${AIDE} Le logiciel reste pleinement utilisable, aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
+  30: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 30 jours : mode lecture seule. Prochaine \xE9tape le ${v.prochaine} : cr\xE9ation de documents bloqu\xE9e.${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
+  45: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 45 jours : cr\xE9ation de documents bloqu\xE9e. Prochaine \xE9tape le ${v.prochaine} : licence suspendue (export seul).${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
+  60: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 60 jours : licence suspendue (export seul). Prochaine \xE9tape le ${v.prochaine} : recouvrement (injonction de payer).${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
+  90: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 90 jours : recouvrement (injonction de payer). Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative amiable.${AIDE} SANIX AFRICA.`
 };
 var fail = (req, e) => e instanceof HttpError || e instanceof WaError || e instanceof GmailError ? json(req, { error: e.message }, e.status) : (console.error("crm-recouvrement", errMsg(e)), json(req, { error: "Erreur interne" }, 500));
 var clean = (v, n = 180) => String(v ?? "").trim().slice(0, n);

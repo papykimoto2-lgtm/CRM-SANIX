@@ -11,12 +11,14 @@ const MODELES: Record<number,string> = {
   15:"sanix_recouvrement_j15", 30:"sanix_recouvrement_j30", 45:"sanix_recouvrement_j45",
   60:"sanix_recouvrement_j60", 90:"sanix_recouvrement_j90"
 };
+// Préavis WhatsApp : mêmes étapes et mêmes mots que le bandeau du logiciel client (J+15 avertissement/support · J+30 lecture seule · J+45 création bloquée · J+60 licence suspendue · J+90 recouvrement).
+const AIDE=" Erreur ou litige : contestez sous 5 jours ouvrés. Échéancier : demande écrite à la comptabilité.";
 const FR: Record<number,(v:any)=>string> = {
-  15:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA reste impayée. Nous vous prévenons que dans 15 jours, votre compte SANIX CRM passera en mode lecture seule. Régularisez avant le ${v.prochaine} pour éviter cette mesure. Comptabilité SANIX.`,
-  30:v=>`Bonjour ${v.nom}, malgré nos précédentes relances, la facture ${v.numero} reste impayée. Dans 15 jours, la création de nouveaux documents dans SANIX CRM sera bloquée. Merci de régulariser avant le ${v.prochaine} ou de contacter notre comptabilité. SANIX AFRICA.`,
-  45:v=>`Bonjour ${v.nom}, votre facture ${v.numero} reste impayée. Dans 15 jours, votre licence SANIX CRM sera suspendue, avec accès limité à l'export de vos données. Régularisez avant le ${v.prochaine}. SANIX AFRICA.`,
-  60:v=>`Bonjour ${v.nom}, votre facture ${v.numero} demeure impayée. Dans 30 jours, votre dossier pourra être transmis au service contentieux pour recouvrement. Merci de régulariser ou de convenir d'un échéancier avant le ${v.prochaine}. SANIX AFRICA.`,
-  90:v=>`Bonjour ${v.nom}, dernier avis concernant la facture ${v.numero}, toujours impayée. Votre dossier est désormais susceptible d'être transmis au service contentieux pour examen d'une procédure de recouvrement. Contactez immédiatement notre Direction pour une dernière tentative amiable. SANIX AFRICA.`
+  15:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 15 jours : avertissement, support suspendu. Prochaine étape le ${v.prochaine} : mode lecture seule.${AIDE} Le logiciel reste pleinement utilisable, aucune donnée n'est supprimée. SANIX AFRICA.`,
+  30:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 30 jours : mode lecture seule. Prochaine étape le ${v.prochaine} : création de documents bloquée.${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
+  45:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 45 jours : création de documents bloquée. Prochaine étape le ${v.prochaine} : licence suspendue (export seul).${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
+  60:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 60 jours : licence suspendue (export seul). Prochaine étape le ${v.prochaine} : recouvrement (injonction de payer).${AIDE} Aucune donnée n'est supprimée. SANIX AFRICA.`,
+  90:v=>`Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impayée depuis 90 jours : recouvrement (injonction de payer). Contactez immédiatement notre Direction pour une dernière tentative amiable.${AIDE} SANIX AFRICA.`
 };
 const fail=(req:Request,e:unknown)=>e instanceof HttpError||e instanceof WaError||e instanceof GmailError?json(req,{error:e.message},e.status):(console.error("crm-recouvrement",errMsg(e)),json(req,{error:"Erreur interne"},500));
 const clean=(v:unknown,n=180)=>String(v??"").trim().slice(0,n);

@@ -47,9 +47,9 @@
    <div class="card" style="margin-bottom:16px">
     <div class="card-header"><span class="card-title">Échéancier des préavis</span><span class="muted text-sm">Jours après échéance de facture</span></div>
     <div class="grid-auto">
-     ${[[15,'Préavis','Lecture seule à J+30'],[30,'Préavis','Blocage documents à J+45'],[45,'Préavis','Suspension licence à J+60'],[60,'Préavis','Contentieux possible à J+90'],[90,'Dernier avis','Transmission pour examen contentieux']].map((x,i)=>`<div style="padding:12px;border:1px solid var(--border);border-radius:10px"><b>J+${x[0]} · ${x[1]}</b><div class="muted text-sm" style="margin-top:4px">${x[2]}</div></div>`).join('')}
+     ${[[15,'Étape','Avertissement, support suspendu'],[30,'Étape','Mode lecture seule'],[45,'Étape','Création de documents bloquée'],[60,'Étape','Licence suspendue (export seul)'],[90,'Étape','Recouvrement (injonction de payer)']].map((x,i)=>`<div style="padding:12px;border:1px solid var(--border);border-radius:10px"><b>J+${x[0]} · ${x[1]}</b><div class="muted text-sm" style="margin-top:4px">${x[2]}</div></div>`).join('')}
     </div>
-    <p class="muted text-xs" style="margin-top:10px">Les préavis WhatsApp sont envoyés uniquement avec consentement enregistré et modèles Meta préalablement approuvés. Les restrictions logicielles et actions contentieuses ne sont pas déclenchées automatiquement par cette version.</p>
+    <p class="muted text-xs" style="margin-top:10px">Les préavis WhatsApp sont envoyés uniquement avec consentement enregistré et modèles Meta préalablement approuvés. Mêmes étapes et mêmes mots que le bandeau affiché dans le logiciel du client. Les restrictions logicielles et actions contentieuses ne sont pas déclenchées automatiquement par cette version.</p>
    </div>
    <div class="card">
     <div class="card-header"><span class="card-title">Registre des factures</span><input id="rec-q" class="form-input" placeholder="Rechercher client ou facture…" style="max-width:260px" oninput="recouvrementRenderRows()"></div>

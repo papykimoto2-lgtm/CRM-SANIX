@@ -11,11 +11,11 @@ const srv = http.createServer((req, res) => { const f = path.join(root, "facture
   await page.goto("http://localhost:4475/facture.html?t=" + tok); await page.waitForTimeout(800);
   ok((await page.locator("iframe").count()) === 1 && /FACTURE SA-FAC-2026-004/.test(await page.frameLocator("iframe").locator("body").innerText()), "la facture s'affiche");
   ok((await page.locator("button", { hasText: "Imprimer" }).count()) === 1, "bouton Imprimer / PDF");
-  await page.locator("button", { hasText: "Procédure de règlement" }).click(); const t = await page.locator(".proc").innerText();
-  ok(/COMMENT RÉGULARISER/i.test(t) && /J\+15[^\n]*04\/12\/2026/.test(t) && /J\+90[^\n]*17\/02\/2027/.test(t) && /5 jours ouvrés/.test(t) && /Aucune donnée n’est supprimée/.test(t), "procédure complète avec dates calculées sur l'échéance");
+  await page.locator("button", { hasText: "Régulariser" }).click(); const t = await page.locator(".proc").innerText();
+  ok(/1\. RÉGULARISER/.test(t) && /2\. ÉTAPES À VENIR/.test(t) && /3\. AIDE/.test(t) && /J\+15[^\n]*04\/12\/2026/.test(t) && /J\+90[^\n]*17\/02\/2027/.test(t) && /5 jours ouvrés/.test(t) && /Aucune donnée n’est supprimée/.test(t), "procédure complète avec dates calculées sur l'échéance");
   await page.unroute("**/functions/v1/crm-recouvrement"); await rep({ html, numero: "SA-FAC-2026-004", echeance: "2026-11-19", reste: 0, statut: "reglee" });
   await page.goto("http://localhost:4475/facture.html?t=" + tok); await page.waitForTimeout(800);
-  ok((await page.locator("button", { hasText: "Procédure de règlement" }).count()) === 0, "facture soldée : pas de procédure");
+  ok((await page.locator("button", { hasText: "Régulariser" }).count()) === 0, "facture soldée : pas de procédure");
   await page.goto("http://localhost:4475/facture.html?t=zz"); await page.waitForTimeout(300); ok(/Lien invalide/.test(await page.locator("#m").innerText()), "jeton mal formé : message clair");
   ok(errs.length === 0, "aucune erreur JavaScript " + errs.join("|"));
   await b.close(); srv.close(); console.log("\nPage facture client : TOUT EST OK");

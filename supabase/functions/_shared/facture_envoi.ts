@@ -32,25 +32,26 @@ export const LIBELLE_NIVEAU: Record<Niveau, string> = { avant: "Envoi de la fact
 export const retardJours = (echeance: string, now = Date.now()) => Math.floor((now - Date.parse(echeance + "T00:00:00Z")) / 864e5);
 /** Niveau du message selon le retard : avant l'échéance · 0-7 j · 8-29 j · 30-59 j · 60 j et plus. */
 export const niveauRetard = (j: number): Niveau => j < 0 ? "avant" : j <= 7 ? "rappel" : j < 30 ? "relance" : j < 60 ? "ferme" : "dernier";
-export const ETAPES = [[15, "avertissement, support suspendu"], [30, "mode lecture seule"], [45, "création de documents bloquée"], [60, "licence suspendue (export seul)"], [90, "recouvrement (injonction de payer)"]] as const;
+// Libellés identiques au bandeau déjà affiché dans le logiciel du client (ImmoSuite) : le courrier et le bandeau disent exactement la même chose.
+export const ETAPES = [[15, "Avertissement, support suspendu"], [30, "Mode lecture seule"], [45, "Création de documents bloquée"], [60, "Licence suspendue (export seul)"], [90, "Recouvrement (injonction de payer)"]] as const;
 const ajouterJours = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
-/** Procédure communiquée au client dans le PREMIER courrier : comment régulariser, étapes en cas de non-règlement (dates calculées), aide. */
+/** Procédure communiquée au client dans le PREMIER courrier : mêmes 3 rubriques et mêmes mots que le bandeau du logiciel (dates calculées sur l'échéance). */
 export function procedureTexte(v: FactureMsg): string {
   return [
-    "COMMENT RÉGULARISER",
-    `1. Retrouvez la facture ${v.numero} (lien ci-dessus) auprès de votre comptabilité.`,
-    "2. Payez par virement, Mobile Money ou chèque.",
-    `3. Indiquez la référence de la facture : ${v.numero}.`,
-    "4. Envoyez la preuve de paiement à notre comptabilité en répondant à ce message.",
+    "1. RÉGULARISER",
+    `1. Retrouver la facture ${v.numero} (lien ci-dessus) auprès de la comptabilité.`,
+    "2. Payer par virement, Mobile Money ou chèque.",
+    `3. Indiquer la référence de la facture : ${v.numero}.`,
+    "4. Envoyer la preuve à la comptabilité (en répondant à ce message).",
     "",
-    `ÉTAPES EN CAS DE NON-RÈGLEMENT (à compter de l'échéance du ${dateFr(v.echeance)})`,
+    `2. ÉTAPES À VENIR (à compter de l'échéance du ${dateFr(v.echeance)})`,
     ...ETAPES.map(([j, t]) => `J+${j} (${dateFr(ajouterJours(v.echeance, j))}) : ${t}`),
     "",
-    "AIDE",
-    "- Erreur ou litige : contestez sous 5 jours ouvrés.",
+    "3. AIDE",
+    "- Erreur ou litige : contester sous 5 jours ouvrés.",
     "- Échéancier : demande écrite à la comptabilité.",
     "",
-    "Votre logiciel reste pleinement utilisable. Aucune donnée n'est supprimée.",
+    "Le logiciel reste pleinement utilisable. Aucune donnée n'est supprimée.",
   ].join("\n");
 }
 /** `premier` : premier courrier envoyé pour cette facture (par défaut oui) : il porte la procédure complète. */
