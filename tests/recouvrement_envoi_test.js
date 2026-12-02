@@ -17,8 +17,9 @@ const srv = http.createServer((req, res) => { let f = path.join(root, decodeURIC
     window.fetch = async (url, init) => { const b = JSON.parse(init.body); window.__calls.push(b); const j = (o, st = 200) => ({ ok: st < 400, status: st, json: async () => o });
       if (b.action === "list") return j({ factures: [window.__fx], clients: [] });
       if (b.action === "config") return j({ config: Object.assign({ actif: false, mode_envoi: "validation", facture_auto: false, facture_canal: "email" }, window.__cfg || {}, b.update ? { facture_auto: b.facture_auto, facture_canal: b.facture_canal || "email" } : {}) });
-      if (b.action === "invoice_prepare") { window.__fx.a_lien = true; return j({ lien_id: "l1", url: "https://crm.exemple.ci/facture.html?t=" + "ab".repeat(24), canaux: window.__canaux, email: { to: "a@b.ci", subject: "Facture SA-FAC-2026-901 — SANIX AFRICA", body: "Bonjour Client A, …lien…" }, whatsapp: { to: "22507000000", texte: "Bonjour Client A, voici votre facture…", modele: "sanix_facture_envoi" } }); }
+      if (b.action === "invoice_prepare") { window.__fx.a_lien = true; return j({ lien_id: "l1", url: "https://crm.exemple.ci/facture.html?t=" + "ab".repeat(24), canaux: window.__canaux, contact: { email: "", phone: "", consent: false }, email: { to: "a@b.ci", subject: "Facture SA-FAC-2026-901 — SANIX AFRICA", body: "Bonjour Client A, …lien…" }, whatsapp: { to: "22507000000", texte: "Bonjour Client A, voici votre facture…", modele: "sanix_facture_envoi" } }); }
       if (b.action === "invoice_send") { window.__fx.dernier_envoi = { canal: b.canal, mode: "manuel", statut: "envoye", created_at: "2026-12-02T10:00:00Z" }; return j({ ok: true, canal: b.canal, destinataire: "a@b.ci" }); }
+      if (b.action === "contact_save") { window.__canaux = ["email", "whatsapp"]; return j({ ok: true, canaux: window.__canaux }); }
       return j({ error: "inconnu" }, 400); };
     navigate("recouvrement", null); return recouvrementLoad();
   });
@@ -38,6 +39,11 @@ const srv = http.createServer((req, res) => { let f = path.join(root, decodeURIC
   // canal indisponible : désactivé, envoi impossible
   await page.evaluate(() => { window.__canaux = []; }); await page.locator("#rec-table button", { hasText: "📤 Envoyer" }).evaluate((e) => e.click()); await page.waitForTimeout(600);
   ok((await page.locator("input[name=rec-canal]:not([disabled])").count()) === 0 && (await page.locator("#rec-envoyer").isDisabled()), "aucun contact exploitable : bouton d'envoi désactivé");
+  ok((await page.locator("#rec-c-mail").isVisible()), "aucun canal : le formulaire « Contacts du client » s'ouvre tout seul");
+  await page.evaluate(() => { window.__calls.length = 0; }); await page.fill("#rec-c-mail", "contact@menko.ci"); await page.fill("#rec-c-tel", "+225 07 00 00 00 00"); await page.locator("#rec-c-consent").evaluate((e) => e.click());
+  await page.locator("button", { hasText: "Enregistrer les contacts" }).evaluate((e) => e.click()); await page.waitForTimeout(800);
+  const cs = await page.evaluate(() => window.__calls.find((x) => x.action === "contact_save")); ok(cs && cs.facture_id === "f1" && cs.email === "contact@menko.ci" && cs.whatsapp_consent === true && /225/.test(cs.phone), "contacts saisis : e-mail, téléphone et consentement transmis");
+  ok((await page.locator("input[name=rec-canal]:not([disabled])").count()) === 2, "après saisie : les deux canaux deviennent disponibles");
   await page.evaluate(() => { document.getElementById("rec-modal-host").innerHTML = ""; });
   // automatique
   await page.evaluate(() => { window.__calls.length = 0; }); await page.locator("button", { hasText: "Activer l’envoi automatique" }).evaluate((e) => e.click()); await page.waitForTimeout(600);

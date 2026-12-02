@@ -4,7 +4,7 @@ import { sendTemplate, sendText, normPhone, FENETRE_MS, WaError } from "../_shar
 import { deps } from "../_shared/wacrm_store.ts";
 import { GmailError, sendMail } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
-import { canalAuto, canauxDisponibles, lienFacture, LIBELLE_NIVEAU, messageEmail, retardJours, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
+import { canalAuto, canauxDisponibles, emailValide, telValide, lienFacture, LIBELLE_NIVEAU, messageEmail, retardJours, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
 
 const PALIERS = [15,30,45,60,90] as const;
 const MODELES: Record<number,string> = {
@@ -100,6 +100,25 @@ async function dernierLien(fid:string){
  return data as {id:string;token:string;expire_at:string}|null;
 }
 const msgVars=(f:any,client:any,url:string)=>({nom:clean(client?.data?.nom||"Client",100),numero:f.numero,reste:Number(f.montant_ttc)-Number(f.montant_regle),echeance:String(f.date_echeance),lien:url});
+/** Saisie des contacts du client depuis le registre : fiche client (e-mail, téléphone) + consentement WhatsApp (valable pour toutes ses factures). */
+async function enregistrerContacts(b:any,op:any){
+ const {f}=await chargerFacture(clean(b.facture_id,60));
+ const email=clean(b.email,254).toLowerCase(), phone=clean(b.phone,30).replace(/[^\d]/g,"");
+ if(email&&!emailValide(email)) throw new HttpError(400,"Adresse e-mail invalide.");
+ if(phone&&!telValide(phone)) throw new HttpError(400,"Numéro invalide : format international, 8 à 15 chiffres (ex. 2250700000000).");
+ if(b.whatsapp_consent===true&&!phone) throw new HttpError(400,"Le consentement WhatsApp exige un numéro.");
+ const patch:Record<string,string>={}; if(email) patch.email=email; if(phone) patch.phone="+"+phone;
+ if(Object.keys(patch).length){
+  const {error}=await db().rpc("crm_put",{p_entity:"clients",p_rid:f.client_rid,p_patch:patch,p_origin:"crm",p_actor:op.nom||"recouvrement",p_protect:false,p_base:null,p_client_ts:null,p_natural:false});
+  if(error) throw new HttpError(409,"Fiche client non modifiée : "+error.message);
+ }
+ const maj:any={updated_at:new Date().toISOString()};
+ if(phone) maj.whatsapp_phone=phone;
+ if(typeof b.whatsapp_consent==="boolean") maj.whatsapp_consent=b.whatsapp_consent&&!!phone;
+ await db().from("crm_recouvrement_factures").update(maj).eq("client_rid",f.client_rid).in("statut",["impayee","partielle"]);
+ const {contact}=await chargerFacture(f.id);
+ return {ok:true,canaux:canauxDisponibles(contact)};
+}
 /** Enregistre l'instantané de la facture émise (réutilise le lien existant si le contenu est identique : un lien déjà envoyé reste valable). */
 async function preparerFacture(b:any,op:any){
  const {f,client,contact}=await chargerFacture(clean(b.facture_id,60));
@@ -115,7 +134,7 @@ async function preparerFacture(b:any,op:any){
   if(error) throw new Error(error.message); lien=data as any;
  }
  const url=lienFacture(base,lien!.token), v=msgVars(f,client,url);
- const em=messageEmail(v,Date.now(),await premierEnvoi(f.id)); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
+ const em=messageEmail(v,Date.now(),await premierEnvoi(f.id)); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),contact:{email:contact.email,phone:contact.phone,consent:contact.whatsapp_consent},email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
 }
 /** Envoie le lien de la facture par le canal choisi ; journalise toujours (envoyé ou échec). */
 const premierEnvoi=async(fid:string)=>{const {count}=await db().from("crm_facture_envois").select("id",{count:"exact",head:true}).eq("facture_id",fid).eq("statut","envoye");return (count??0)===0;};
@@ -214,6 +233,7 @@ Deno.serve(async req=>{
    const clients=(rows??[]).map((x:any)=>({rid:x.rid,nom:String(x.data?.nom||""),phone:String(x.data?.phone||""),email:String(x.data?.email||"")})).filter((x:any)=>x.nom);
    return json(req,{factures,clients});
   }
+  if(action==="contact_save") return json(req,await enregistrerContacts(b,op));
   if(action==="invoice_prepare") return json(req,await preparerFacture(b,op));
   if(action==="invoice_send"){
    if(!["email","whatsapp"].includes(String(b.canal))) throw new HttpError(400,"Canal inconnu.");

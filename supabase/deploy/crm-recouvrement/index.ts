@@ -713,6 +713,26 @@ async function dernierLien(fid) {
   return data;
 }
 var msgVars = (f, client, url) => ({ nom: clean(client?.data?.nom || "Client", 100), numero: f.numero, reste: Number(f.montant_ttc) - Number(f.montant_regle), echeance: String(f.date_echeance), lien: url });
+async function enregistrerContacts(b, op) {
+  const { f } = await chargerFacture(clean(b.facture_id, 60));
+  const email = clean(b.email, 254).toLowerCase(), phone = clean(b.phone, 30).replace(/[^\d]/g, "");
+  if (email && !emailValide(email)) throw new HttpError(400, "Adresse e-mail invalide.");
+  if (phone && !telValide(phone)) throw new HttpError(400, "Num\xE9ro invalide : format international, 8 \xE0 15 chiffres (ex. 2250700000000).");
+  if (b.whatsapp_consent === true && !phone) throw new HttpError(400, "Le consentement WhatsApp exige un num\xE9ro.");
+  const patch = {};
+  if (email) patch.email = email;
+  if (phone) patch.phone = "+" + phone;
+  if (Object.keys(patch).length) {
+    const { error } = await db().rpc("crm_put", { p_entity: "clients", p_rid: f.client_rid, p_patch: patch, p_origin: "crm", p_actor: op.nom || "recouvrement", p_protect: false, p_base: null, p_client_ts: null, p_natural: false });
+    if (error) throw new HttpError(409, "Fiche client non modifi\xE9e : " + error.message);
+  }
+  const maj = { updated_at: (/* @__PURE__ */ new Date()).toISOString() };
+  if (phone) maj.whatsapp_phone = phone;
+  if (typeof b.whatsapp_consent === "boolean") maj.whatsapp_consent = b.whatsapp_consent && !!phone;
+  await db().from("crm_recouvrement_factures").update(maj).eq("client_rid", f.client_rid).in("statut", ["impayee", "partielle"]);
+  const { contact } = await chargerFacture(f.id);
+  return { ok: true, canaux: canauxDisponibles(contact) };
+}
 async function preparerFacture(b, op) {
   const { f, client, contact } = await chargerFacture(clean(b.facture_id, 60));
   const html = String(b.html || "");
@@ -730,7 +750,7 @@ async function preparerFacture(b, op) {
   }
   const url = lienFacture(base, lien.token), v = msgVars(f, client, url);
   const em = messageEmail(v, Date.now(), await premierEnvoi(f.id));
-  return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
+  return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), contact: { email: contact.email, phone: contact.phone, consent: contact.whatsapp_consent }, email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
 }
 var premierEnvoi = async (fid) => {
   const { count } = await db().from("crm_facture_envois").select("id", { count: "exact", head: true }).eq("facture_id", fid).eq("statut", "envoye");
@@ -854,6 +874,7 @@ Deno.serve(async (req) => {
       const clients = (rows ?? []).map((x) => ({ rid: x.rid, nom: String(x.data?.nom || ""), phone: String(x.data?.phone || ""), email: String(x.data?.email || "") })).filter((x) => x.nom);
       return json(req, { factures, clients });
     }
+    if (action === "contact_save") return json(req, await enregistrerContacts(b, op));
     if (action === "invoice_prepare") return json(req, await preparerFacture(b, op));
     if (action === "invoice_send") {
       if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
