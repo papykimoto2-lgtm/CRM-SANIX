@@ -84,5 +84,13 @@
  async function load(){if(state.loading)return;state.loading=true;try{var d=await api('list'),c=await api('config');state.factures=d.factures||[];state.clients=d.clients||[];state.config=c.config||state.config;render();}catch(e){var el=root();if(el)el.innerHTML='<div class="card"><b>Impossible de charger le recouvrement</b><p class="muted">'+esc(e.message)+'</p><button class="btn btn-primary" onclick="recouvrementLoad()">Réessayer</button></div>';}finally{state.loading=false;}}
  G.recouvrementLoad=load;G.recouvrementRenderRows=renderRows;G.recouvrementNew=newInvoice;G.recouvrementCreate=createInvoice;G.recouvrementPayment=paymentModal;G.recouvrementSavePayment=savePayment;G.recouvrementSend=send;G.recouvrementHistory=history;G.recouvrementToggleAuto=toggleAuto;
  G.SanixRecouvrement={load:load};
- document.addEventListener('DOMContentLoaded',function(){document.addEventListener('click',function(ev){var t=ev.target&&ev.target.closest?ev.target.closest('[onclick]'):null;if(t&&String(t.getAttribute('onclick')||'').indexOf("navigate('recouvrement'")>=0)setTimeout(load,0);});});
+ // Chargement dès que l'écran devient visible, quel que soit le chemin d'accès (onglet, menu, lien direct) ; en plus, filet si « Chargement… » dure trop.
+ function watch(){
+  var v=document.getElementById('view-recouvrement');if(!v)return;
+  var vu=function(){return !v.classList.contains('hidden');};
+  if(vu())setTimeout(load,0);
+  new MutationObserver(function(){if(vu()&&/Chargement du module/.test((root()||{}).innerText||''))setTimeout(load,0);}).observe(v,{attributes:true,attributeFilter:['class']});
+  setInterval(function(){var el=root();if(el&&vu()&&!state.loading&&/Chargement du module/.test(el.innerText||''))load();},4000);
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watch);else watch();
 })(window);
