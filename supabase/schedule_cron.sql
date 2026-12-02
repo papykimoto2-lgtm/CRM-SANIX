@@ -79,3 +79,14 @@ select cron.schedule('crm-relance-auto', '*/30 * * * *', $$
     headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'ai_cron_secret')),
     timeout_milliseconds := 55000)
 $$);
+
+
+-- Recouvrement SANIX : contrôle des factures en retard toutes les 30 minutes.
+-- L'envoi reste inactif tant que crm_recouvrement_config.actif=false.
+select cron.schedule('crm-recouvrement', '*/30 * * * *', $$
+  select net.http_post(
+    url := 'https://izgpvhwhbrgeagjfhfli.supabase.co/functions/v1/crm-recouvrement',
+    body := '{"action":"run_due"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'ai_cron_secret')),
+    timeout_milliseconds := 55000)
+$$);
