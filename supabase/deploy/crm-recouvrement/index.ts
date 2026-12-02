@@ -265,6 +265,8 @@ async function createFacture(b, op) {
   const { data: client } = await db().from("crm_records").select("rid,data").eq("entity", "clients").eq("rid", client_rid).is("deleted_at", null).maybeSingle();
   if (!client) throw new HttpError(404, "Fiche client introuvable.");
   const phone = clean(b.whatsapp_phone || client.data?.phone, 30).replace(/\D/g, "");
+  if (b.whatsapp_consent === true && !/^[0-9]{8,15}$/.test(phone)) throw new HttpError(400, "Num\xE9ro WhatsApp international valide requis pour enregistrer le consentement.");
+  if (b.date_emission && b.date_emission > date_echeance) throw new HttpError(400, "La date d'\xE9mission ne peut pas \xEAtre post\xE9rieure \xE0 l'\xE9ch\xE9ance.");
   const { data, error } = await db().from("crm_recouvrement_factures").insert({
     numero,
     client_rid,
@@ -296,6 +298,8 @@ async function payment(b, op) {
 }
 async function sendStage(f, palier, op) {
   if (!PALIERS.includes(palier)) throw new HttpError(400, "Palier inconnu.");
+  const joursRetard = Math.floor((Date.now() - Date.parse(f.date_echeance + "T00:00:00Z")) / 864e5);
+  if (joursRetard < palier || palier <= Number(f.dernier_palier || 0)) throw new HttpError(409, "Ce palier n'est pas encore d\xFB ou a d\xE9j\xE0 \xE9t\xE9 trait\xE9.");
   if (!f.whatsapp_consent || !f.whatsapp_phone) throw new HttpError(409, "Consentement WhatsApp ou num\xE9ro manquant.");
   const { data: client } = await db().from("crm_records").select("rid,data").eq("entity", "clients").eq("rid", f.client_rid).is("deleted_at", null).maybeSingle();
   if (!client) throw new HttpError(404, "Fiche client introuvable.");
