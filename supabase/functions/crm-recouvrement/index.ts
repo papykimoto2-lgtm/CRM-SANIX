@@ -4,7 +4,7 @@ import { sendTemplate, sendText, normPhone, FENETRE_MS, WaError } from "../_shar
 import { deps } from "../_shared/wacrm_store.ts";
 import { GmailError, sendMail } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
-import { canalAuto, canauxDisponibles, lienFacture, messageEmail, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
+import { canalAuto, canauxDisponibles, lienFacture, LIBELLE_NIVEAU, messageEmail, retardJours, MODELE_WA_FACTURE, texteWhatsapp, varsWhatsapp, type Canal, type CanalCfg } from "../_shared/facture_envoi.ts";
 
 const PALIERS = [15,30,45,60,90] as const;
 const MODELES: Record<number,string> = {
@@ -115,7 +115,7 @@ async function preparerFacture(b:any,op:any){
   if(error) throw new Error(error.message); lien=data as any;
  }
  const url=lienFacture(base,lien!.token), v=msgVars(f,client,url);
- return {lien_id:lien!.id,url,canaux:canauxDisponibles(contact),email:{to:contact.email,...messageEmail(v)},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
+ const em=messageEmail(v); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
 }
 /** Envoie le lien de la facture par le canal choisi ; journalise toujours (envoyé ou échec). */
 async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automatique",op:any){

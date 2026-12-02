@@ -121,7 +121,7 @@
   renderModal('<div class="card-header"><b>📤 Envoyer la facture · '+esc(f.numero)+'</b><button class="btn btn-outline btn-sm" onclick="document.getElementById(\'rec-modal-host\').innerHTML=\'\'">✕</button></div>'+
    '<p class="muted text-sm">Client : <b>'+esc(f.client&&f.client.nom||f.client_rid)+'</b> · solde <b>'+money(Number(f.montant_ttc)-Number(f.montant_regle))+'</b></p>'+
    opt('email',p.email.to,'aucune adresse e-mail valide sur la fiche client')+opt('whatsapp',p.whatsapp.to,'numéro ou consentement WhatsApp manquant')+
-   '<label class="form-label">Message envoyé (aperçu)</label><textarea id="rec-apercu" class="form-input" rows="8" readonly></textarea>'+
+   '<p class="text-sm" style="margin-top:10px">Type de message : <b>'+esc(p.niveau_libelle||'')+'</b>'+(p.retard>0?' · retard '+p.retard+' j':'')+'</p><label class="form-label">Message envoyé (aperçu)</label><textarea id="rec-apercu" class="form-input" rows="8" readonly></textarea>'+
    '<p class="text-xs muted">Lien personnel valable 90 jours : <a href="'+esc(p.url)+'" target="_blank" rel="noopener">ouvrir</a></p>'+
    '<div class="flex justify-between" style="margin-top:12px"><button class="btn btn-outline" onclick="document.getElementById(\'rec-modal-host\').innerHTML=\'\'">Annuler</button><button id="rec-envoyer" class="btn btn-primary" onclick="recouvrementEnvoiConfirmer(\''+id+'\')" '+(first?'':'disabled')+'>Envoyer maintenant</button></div>');
   envoiApercu();

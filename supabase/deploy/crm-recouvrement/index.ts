@@ -541,22 +541,44 @@ function canalAuto(cfg, c) {
   if (cfg === "whatsapp") return d.includes("whatsapp") ? "whatsapp" : null;
   return d.includes("email") ? "email" : d.includes("whatsapp") ? "whatsapp" : null;
 }
-function messageEmail(v) {
-  const retard = Date.parse(v.echeance + "T00:00:00Z") < Date.now();
-  return {
-    subject: `Facture ${v.numero} \u2014 SANIX AFRICA`,
-    body: `Bonjour ${v.nom},
+var LIBELLE_NIVEAU = { avant: "Envoi de la facture (avant \xE9ch\xE9ance)", rappel: "Rappel courtois", relance: "Relance", ferme: "Relance ferme", dernier: "Dernier avis avant contentieux" };
+var retardJours = (echeance, now = Date.now()) => Math.floor((now - Date.parse(echeance + "T00:00:00Z")) / 864e5);
+var niveauRetard = (j) => j < 0 ? "avant" : j <= 7 ? "rappel" : j < 30 ? "relance" : j < 60 ? "ferme" : "dernier";
+function messageEmail(v, now = Date.now()) {
+  const j = retardJours(v.echeance, now), niveau = niveauRetard(j), ech = dateFr(v.echeance), solde = fcfa(v.reste);
+  const lien = `Consulter, imprimer ou enregistrer la facture en PDF :
+${v.lien}`;
+  const fin = "\n\nCordialement,\nSANIX AFRICA \u2014 Comptabilit\xE9";
+  const T = {
+    avant: { subject: `Facture ${v.numero} \u2014 SANIX AFRICA`, corps: `Veuillez trouver votre facture ${v.numero}, d'un solde de ${solde}, payable avant le ${ech}.
 
-Veuillez trouver votre facture ${v.numero} d'un solde restant d\xFB de ${fcfa(v.reste)}, ${retard ? "\xE9chue depuis le" : "payable avant le"} ${dateFr(v.echeance)}.
+${lien}
 
-Consulter, imprimer ou enregistrer la facture en PDF :
-${v.lien}
+Pour tout r\xE8glement ou question, r\xE9pondez simplement \xE0 ce message.` },
+    rappel: { subject: `Rappel : facture ${v.numero} \xE0 r\xE9gler`, corps: `Sauf erreur de notre part, votre facture ${v.numero} (solde ${solde}) est arriv\xE9e \xE0 \xE9ch\xE9ance le ${ech}. Si le r\xE8glement est en cours, merci de ne pas tenir compte de ce message.
 
-Pour tout r\xE8glement ou question, r\xE9pondez simplement \xE0 ce message.
+${lien}
 
-Cordialement,
-SANIX AFRICA \u2014 Comptabilit\xE9`
+Une question ou une difficult\xE9 ? R\xE9pondez \xE0 ce message.` },
+    relance: { subject: `Relance : facture ${v.numero} impay\xE9e (${j} jours de retard)`, corps: `Votre facture ${v.numero} d'un solde de ${solde}, \xE9chue le ${ech}, reste impay\xE9e (${j} jours de retard). Merci de la r\xE9gler dans les meilleurs d\xE9lais, ou de nous indiquer la date de paiement pr\xE9vue.
+
+${lien}
+
+Si vous rencontrez une difficult\xE9, contactez-nous : nous pouvons convenir d'un \xE9ch\xE9ancier.` },
+    ferme: { subject: `Facture ${v.numero} impay\xE9e depuis ${j} jours \u2014 r\xE8glement attendu`, corps: `Malgr\xE9 nos pr\xE9c\xE9dents messages, la facture ${v.numero} (solde ${solde}, \xE9chue le ${ech}) reste impay\xE9e depuis ${j} jours. Nous vous demandons de r\xE9gulariser cette semaine, ou de nous proposer un \xE9ch\xE9ancier \xE9crit.
+
+${lien}
+
+\xC0 d\xE9faut de r\xE9ponse, nous serons contraints de suspendre certains de vos services.` },
+    dernier: { subject: `Dernier avis : facture ${v.numero} impay\xE9e depuis ${j} jours`, corps: `Dernier avis amiable : la facture ${v.numero} (solde ${solde}, \xE9chue le ${ech}) demeure impay\xE9e depuis ${j} jours. Sans r\xE8glement ou \xE9ch\xE9ancier convenu sous 8 jours, votre dossier pourra \xEAtre transmis au service contentieux.
+
+${lien}
+
+Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative de r\xE8glement amiable.` }
   };
+  return { niveau, subject: T[niveau].subject, body: `Bonjour ${v.nom},
+
+${T[niveau].corps}${fin}` };
 }
 var varsWhatsapp = (v) => [v.nom, v.numero, fcfa(v.reste), dateFr(v.echeance), v.lien];
 var texteWhatsapp = (v) => `Bonjour ${v.nom}, voici votre facture ${v.numero} (solde restant : ${fcfa(v.reste)}, \xE9ch\xE9ance ${dateFr(v.echeance)}). Consultez-la et enregistrez-la en PDF ici : ${v.lien} \u2014 SANIX AFRICA.`;
@@ -687,7 +709,8 @@ async function preparerFacture(b, op) {
     lien = data;
   }
   const url = lienFacture(base, lien.token), v = msgVars(f, client, url);
-  return { lien_id: lien.id, url, canaux: canauxDisponibles(contact), email: { to: contact.email, ...messageEmail(v) }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
+  const em = messageEmail(v);
+  return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
 }
 async function envoyerFacture(factureId, canal, mode, op) {
   const { f, client, contact } = await chargerFacture(factureId);

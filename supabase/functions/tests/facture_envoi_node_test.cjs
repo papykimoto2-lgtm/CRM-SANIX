@@ -14,8 +14,12 @@ const v = { nom: "Zahara", numero: "SA-FAC-2026-004", reste: 1234567, echeance: 
 ok(v.lien === "https://crm.exemple.ci/facture.html?t=" + "ab".repeat(24), "lien sans double barre");
 const e = m.messageEmail(v);
 ok(e.subject.includes("SA-FAC-2026-004") && e.body.includes("1 234 567 FCFA") && e.body.includes("19/11/2026") && e.body.includes(v.lien), "e-mail : numéro, solde, échéance, lien");
-ok(/échue depuis le/.test(e.body), "e-mail : mention d'échéance dépassée");
-ok(/payable avant le/.test(m.messageEmail({ ...v, echeance: "2999-01-01" }).body), "e-mail : échéance à venir");
+const J = (n) => Date.parse(v.echeance + "T00:00:00Z") + n * 864e5 + 3600e3;
+const niv = (n) => m.messageEmail(v, J(n));
+ok([-3, 0, 7, 8, 29, 30, 59, 60, 200].map((n) => niv(n).niveau).join() === "avant,rappel,rappel,relance,relance,ferme,ferme,dernier,dernier", "niveau selon le retard : avant · 0-7 · 8-29 · 30-59 · 60+");
+ok(/payable avant le/.test(niv(-3).body) && /Rappel/.test(niv(3).subject) && /20 jours de retard/.test(niv(20).body) && /sous 8 jours/.test(niv(75).body), "ton de plus en plus ferme, retard cité");
+ok([-3, 3, 20, 45, 75].every((n) => niv(n).body.startsWith("Bonjour Zahara,") && niv(n).body.includes("1 234 567 FCFA") && niv(n).body.includes(v.lien) && niv(n).body.includes("SA-FAC-2026-004")), "chaque niveau : client, facture, solde, lien");
+ok(new Set([-3, 3, 20, 45, 75].map((n) => niv(n).subject)).size === 5, "5 objets distincts");
 const w = m.varsWhatsapp(v);
 ok(w.length === 5 && w[0] === "Zahara" && w[2] === "1 234 567 FCFA" && w[4] === v.lien && !w.some((x) => /[\n\t]/.test(x)), "WhatsApp : 5 variables sans retour à la ligne");
 ok(m.texteWhatsapp(v).includes(v.lien) && m.MODELE_WA_FACTURE === "sanix_facture_envoi", "WhatsApp : texte et modèle");
