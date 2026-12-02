@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
+<title>Votre facture — SANIX AFRICA</title>
+<style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f1f5f9;color:#0f172a}#m{padding:48px 16px;text-align:center}.bar{position:sticky;top:0;background:#1f3566;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:5}.bar button{background:#fff;color:#1f3566;border:0;border-radius:8px;padding:9px 16px;font-weight:700;font-size:14px;cursor:pointer}@media print{.bar{display:none}}</style></head>
+<body><div id="m">Chargement de votre facture…</div>
+<script>
+(function(){
+ var SB='https://izgpvhwhbrgeagjfhfli.supabase.co', t=new URLSearchParams(location.search).get('t')||'', m=document.getElementById('m');
+ if(!/^[0-9a-f]{48}$/.test(t)){m.textContent='Lien invalide.';return;}
+ fetch(SB+'/functions/v1/crm-recouvrement',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'facture_publique',token:t})})
+  .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Erreur');return j;});})
+  .then(function(j){
+   document.title='Facture '+j.numero+' — SANIX AFRICA';
+   var f=document.createElement('iframe');f.setAttribute('sandbox','allow-modals allow-same-origin');f.style.cssText='border:0;width:100%;height:calc(100vh - 56px);background:#fff';f.srcdoc=j.html;
+   var bar=document.createElement('div');bar.className='bar';bar.innerHTML='<span>Facture '+String(j.numero).replace(/[<>&"]/g,'')+'</span>';
+   var b=document.createElement('button');b.textContent='Imprimer / Enregistrer en PDF';b.onclick=function(){try{f.contentWindow.focus();f.contentWindow.print();}catch(e){window.print();}};bar.appendChild(b);
+   document.body.replaceChildren(bar,f);
+  }).catch(function(e){m.textContent='Cette facture n’est plus disponible ('+e.message+'). Contactez SANIX AFRICA.';});
+})();
+</script></body></html>

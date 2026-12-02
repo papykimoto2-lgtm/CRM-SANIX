@@ -2,7 +2,7 @@
    Garde en cache l'application (index.html) et les bibliothèques CDN (Chart.js, Leaflet, polices) pour
    qu'elle s'ouvre sans connexion. Les données restent dans le navigateur (localStorage) et la synchro
    Supabase ne passe pas par ici (requêtes non interceptées). */
-const VERSION = 'sanixcrm-v116';
+const VERSION = 'sanixcrm-v118';
 const CACHE_CDN = 'sanixcrm-cdn';
 const COQUILLE = ['./', './index.html', './modernisation-v2.css', './shared/pager.js', './shared/crm-connector.js', './shared/pilotage.js', './shared/financement.js', './shared/levee.js', './shared/pages_publiques.js', './shared/credit_ia.js', './shared/renouvellements.js', './shared/paiements.js', './shared/recouvrement.js', './shared/strategie.js', './shared/afaire.js', './shared/terrain.js', './shared/terrain_ui.js', './shared/bureau.js', './shared/messagerie.js', './shared/contrat.js', './shared/vendor/chart.umd.js', './shared/vendor/leaflet/leaflet.js', './shared/vendor/leaflet/leaflet.css', './manifest.webmanifest', './icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-192.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const BIBLIOTHEQUES = [
@@ -32,6 +32,7 @@ self.addEventListener('fetch', (e) => {
   // Application : réseau d'abord (dernière version), cache si hors ligne
   if (url.origin === self.location.origin) {
     if (url.pathname.includes('/company/')) return;
+    if (url.pathname.endsWith('/facture.html')) return;   // lien personnel d'un client : jamais en cache
     if (url.pathname.includes('/demo/') || url.pathname.includes('/landing/')) return;   // pages publiques (prospects) : hors cache et hors coquille du CRM   // plateforme SANIX AI VIRTUAL COMPANY : toujours en ligne, hors cache du CRM
     e.respondWith(
       fetch(req).then((res) => {
