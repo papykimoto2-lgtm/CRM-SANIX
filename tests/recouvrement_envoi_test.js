@@ -5,7 +5,7 @@ const root = path.join(__dirname, "..");
 const srv = http.createServer((req, res) => { let f = path.join(root, decodeURIComponent(req.url.split("?")[0])); if (f.endsWith("/")) f += "index.html"; if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end(); }
   const ext = path.extname(f); res.writeHead(200, { "Content-Type": ext === ".js" ? "text/javascript; charset=utf-8" : ext === ".css" ? "text/css" : "text/html; charset=utf-8" }); fs.createReadStream(f).pipe(res); });
 (async () => {
-  await new Promise((r) => srv.listen(4474, r)); const b = await chromium.launch(); const ctx = await b.newContext({ serviceWorkers: "block" }); const page = await ctx.newPage(); const errs = [];
+  await new Promise((r) => srv.listen(4474, r)); const b = await chromium.launch(); const ctx = await b.newContext({ serviceWorkers: "block", viewport: { width: 1366, height: 560 } }); const page = await ctx.newPage(); const errs = [];
   page.on("pageerror", (e) => errs.push(e.message)); page.on("dialog", (d) => d.accept());
   await page.goto("http://localhost:4474/index.html"); await page.waitForTimeout(1200);
   await page.evaluate(() => {
@@ -33,8 +33,12 @@ const srv = http.createServer((req, res) => { let f = path.join(root, decodeURIC
   const snap = await page.evaluate(() => window.__calls.find((x) => x.action === "invoice_prepare"));
   ok(snap.html.startsWith("<!DOCTYPE html>") && snap.html.includes("SA-FAC-2026-901") && (await page.evaluate(() => COMMANDES[0].fac.num)) === "SA-FAC-2026-901", "instantané = facture officielle, numéro inchangé");
   ok(/un par un \(manuel\)/i.test(await txt()) && (await page.locator("#rec-table button", { hasText: "📤 Envoyer" }).count()) === 1, "mode manuel par défaut, bouton « Envoyer » sur la ligne");
-  // fenêtre d'envoi : mêmes étapes que la Messagerie
+  // fenêtre d'envoi : mêmes étapes que la Messagerie ; page défilée (la vue est animée : une fenêtre « fixed » mal rattachée sortait de l'écran)
+  await page.evaluate(() => { const v = document.getElementById("view-recouvrement"); const sp = document.createElement("div"); sp.style.height = "1600px"; v.insertBefore(sp, v.firstChild); document.getElementById("rec-table").scrollIntoView(); });
   await clic(page.locator("#rec-table button", { hasText: "📤 Envoyer" })); await page.waitForTimeout(600);
+  const ov = await page.evaluate(() => { const o = document.getElementById("rec-modal-host").firstElementChild, r = o.getBoundingClientRect(), c = o.firstElementChild.getBoundingClientRect(); return { top: r.top, h: r.height, vh: innerHeight, cx: c.left + c.width / 2, cy: c.top + 20, inBody: o.parentElement.parentElement === document.body }; });
+  ok(ov.inBody && Math.round(ov.top) === 0 && Math.round(ov.h) === ov.vh, "la fenêtre d'envoi couvre l'écran visible même page défilée (jamais hors écran)");
+  ok(await page.evaluate((p) => !!document.elementFromPoint(p.cx, p.cy)?.closest("#rec-modal-host"), ov), "la fenêtre est au premier plan, cliquable");
   const m = await page.locator("#rec-modal-host").innerText();
   ok(/1 · Canal/i.test(m) && /2 · Destinataire/i.test(m) && /3 · Message/i.test(m) && /rien ne part sans votre accord/.test(m), "étapes numérotées 1 · Canal, 2 · Destinataire, 3 · Message comme la Messagerie");
   ok(/Envoi direct \(API\)/.test(m) && /Un par un \(manuel\)/.test(m) && /Envoi direct depuis compta@sanix\.ci/.test(m), "modes Envoi direct (API) / Un par un (manuel), Gmail connecté annoncé");
@@ -54,11 +58,13 @@ const srv = http.createServer((req, res) => { let f = path.join(root, decodeURIC
   await clic(page.locator("#rec-fait")); await page.waitForTimeout(500); ok((await calls()).includes("invoice_manual_log"), "« C'est envoyé » : l'envoi manuel est consigné");
   // aucun contact : canaux grisés, formulaire ouvert
   await page.evaluate(() => { window.__canaux = []; }); await clic(page.locator("#rec-table button", { hasText: "📤 Envoyer" })); await page.waitForTimeout(600);
-  ok((await page.locator("#rec-ch-email").isDisabled()) && (await page.locator("#rec-ch-whatsapp").isDisabled()) && (await page.locator("#rec-envoyer").count()) === 0 && (await page.locator("#rec-c-mail").isVisible()), "aucun contact exploitable : canaux grisés, pas d'envoi, formulaire de contacts ouvert");
+  ok((await page.locator("#rec-ch-email[aria-disabled=true]").count()) === 1 && (await page.locator("#rec-ch-whatsapp[aria-disabled=true]").count()) === 1 && (await page.locator("#rec-envoyer").count()) === 0 && (await page.locator("#rec-c-mail").isVisible()), "aucun contact exploitable : canaux grisés, pas d'envoi, formulaire de contacts ouvert");
+  await clic(page.locator("#rec-ch-whatsapp")); ok(/WhatsApp exige un numéro valide ET le consentement/.test(await page.locator("#rec-ligne-mode").innerText()), "clic sur WhatsApp indisponible : le CRM explique pourquoi (jamais « rien »)");
+  await clic(page.locator("#rec-ch-whatsapp")); ok((await page.locator("#rec-canal-off").count()) === 1, "message d'explication non dupliqué");
   await page.evaluate(() => { window.__calls.length = 0; }); await page.fill("#rec-c-mail", "contact@menko.ci"); await page.fill("#rec-c-tel", "+225 07 00 00 00 00"); await clic(page.locator("#rec-c-consent"));
   await clic(page.locator("button", { hasText: "Enregistrer les contacts" })); await page.waitForTimeout(900);
   const cs = await page.evaluate(() => window.__calls.find((x) => x.action === "contact_save")); ok(cs && cs.email === "contact@menko.ci" && cs.whatsapp_consent === true && /225/.test(cs.phone), "contacts saisis : e-mail, téléphone et consentement transmis");
-  ok((await page.locator("#rec-ch-email:not([disabled])").count()) === 1 && (await page.locator("#rec-ch-whatsapp:not([disabled])").count()) === 1, "après saisie : les deux canaux se débloquent");
+  ok((await page.locator("#rec-ch-email[aria-disabled=false]").count()) === 1 && (await page.locator("#rec-ch-whatsapp[aria-disabled=false]").count()) === 1, "après saisie : les deux canaux se débloquent");
   await page.evaluate(() => { document.getElementById("rec-modal-host").innerHTML = ""; });
   // automatique avec validation
   await page.evaluate(() => { window.__calls.length = 0; }); await clic(page.locator("button", { hasText: "⚡ Automatique" })); await page.waitForTimeout(700);

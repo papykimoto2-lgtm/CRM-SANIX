@@ -58,7 +58,7 @@
     <div class="card-header"><span class="card-title">Registre des factures</span><input id="rec-q" class="form-input" placeholder="Rechercher client ou facture…" style="max-width:260px" oninput="recouvrementRenderRows()"></div>
     <div id="rec-table" style="overflow-x:auto"></div>
    </div>
-   <div id="rec-modal-host"></div>`;
+   `;
   var sel=document.getElementById('rec-fcanal');if(sel)sel.value=state.config.facture_canal||'email';
   renderRows();
  }
@@ -72,7 +72,9 @@
    return `<tr><td><b>${esc(f.numero)}</b><br><span class="muted text-xs">${esc(f.client?.nom||f.client_rid)}</span>${envoiLabel(f)}</td><td>${esc(f.date_echeance)}<br><span class="text-xs ${late>0?'text-danger':'muted'}">${esc(dueLabel(f))}</span></td><td>${money(f.montant_ttc)}</td><td>${money(f.montant_regle)}</td><td><b>${money(solde)}</b></td><td><span class="badge ${f.statut==='reglee'?'badge-success':f.statut==='partielle'?'badge-warning':'badge-danger'}">${esc(f.statut)}</span></td><td>${pal?'J+'+pal:late>=90?'Contentieux à examiner':late<15?'J+15 dans '+Math.max(0,15-late)+' j':'À vérifier'}</td><td><div class="flex gap-2" style="flex-wrap:wrap">${solde>0?`<button class="btn btn-outline btn-sm" onclick="recouvrementPayment('${esc(f.id)}')">＋ Paiement</button>`:''}${pal&&f.whatsapp_consent&&f.whatsapp_phone?`<button class="btn btn-primary btn-sm" onclick="recouvrementSend('${esc(f.id)}',${pal})">Préavis J+${pal}</button>`:''}<button class="btn btn-outline btn-sm" onclick="recouvrementFacture('${esc(f.numero)}')">🧾 Facture</button>${solde>0?`<button class="btn btn-primary btn-sm" onclick="recouvrementEnvoi('${esc(f.id)}')">📤 Envoyer</button>`:''}<button class="btn btn-outline btn-sm" onclick="recouvrementHistory('${esc(f.id)}')">Historique</button></div></td></tr>`;
   }).join('')}</tbody></table>`:'<div class="muted" style="padding:28px;text-align:center">Aucune facture enregistrée. Utilisez « Enregistrer une facture » pour démarrer le suivi.</div>';
  }
- function renderModal(html){var h=document.getElementById('rec-modal-host');if(h)h.innerHTML='<div style="position:fixed;inset:0;background:#11182788;z-index:1200;display:grid;place-items:center;padding:16px" onclick="if(event.target===this)this.remove()"><div class="card" style="width:min(620px,100%);max-height:90vh;overflow:auto">'+html+'</div></div>';}
+ // Les fenêtres sont rattachées à <body> : la vue Recouvrement est animée (.fade-in → transform) et un parent transformé ferait calculer « position:fixed » par rapport à la vue, donc hors de l'écran.
+ function modalHost(){var h=document.getElementById('rec-modal-host');if(!h){h=document.createElement('div');h.id='rec-modal-host';document.body.appendChild(h);}return h;}
+ function renderModal(html){modalHost().innerHTML='<div style="position:fixed;inset:0;background:#11182788;z-index:10000;display:grid;place-items:center;padding:16px" onclick="if(event.target===this)this.remove()"><div class="card" style="width:min(620px,100%);max-height:90vh;overflow:auto;margin:0">'+html+'</div></div>';}
  function newInvoice(){
   renderModal(`<div class="card-header"><b>Nouvelle facture à recouvrer</b><button class="btn btn-outline btn-sm" onclick="document.getElementById('rec-modal-host').innerHTML=''">✕</button></div>
    <form onsubmit="recouvrementCreate(event)">
@@ -148,7 +150,7 @@
  }
  function envoiRendu(){
   var p=state.prep,id=state.prepId;if(!p)return;var ok=p.canaux||[],c=sel.canal,email=c==='email';
-  ['whatsapp','email'].forEach(function(k){var b=document.getElementById('rec-ch-'+k);if(!b)return;b.classList.toggle('active',k===c);b.disabled=ok.indexOf(k)<0;b.style.opacity=ok.indexOf(k)<0?'.45':'';b.title=ok.indexOf(k)<0?(k==='email'?'Aucune adresse e-mail valide':'Numéro ou consentement WhatsApp manquant'):'';});
+  ['whatsapp','email'].forEach(function(k){var b=document.getElementById('rec-ch-'+k);if(!b)return;b.classList.toggle('active',k===c);var off=ok.indexOf(k)<0;b.setAttribute('aria-disabled',off?'true':'false');b.style.opacity=off?'.5':'';b.title=off?(k==='email'?'Aucune adresse e-mail valide sur la fiche client':'Numéro valide et consentement WhatsApp requis'):'';});
   var peutDirect=email?gmailOk():waOk(),direct=sel.mode==='direct'&&peutDirect;
   var choix=c?'<div style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap"><button class="btn '+(direct?'btn-primary':'btn-outline')+' btn-sm" style="font-size:11px" '+(peutDirect?'':'disabled')+' onclick="recouvrementMode(\'direct\')">⚡ Envoi direct (API)</button><button class="btn '+(!direct?'btn-primary':'btn-outline')+' btn-sm" style="font-size:11px" onclick="recouvrementMode(\'manuel\')">👆 Un par un (manuel)</button></div>':'';
   var note='';
@@ -161,7 +163,13 @@
   var lib=!c?'':direct?(email?'📤 Envoyer la facture depuis Gmail':'⚡ Envoyer la facture par WhatsApp (API)'):(email?'📧 Préparer l’e-mail (un par un)':'📱 Préparer le message WhatsApp (un par un)');
   var e=document.getElementById('rec-envoi');if(e)e.innerHTML=c?'<button class="btn btn-primary" id="rec-envoyer" onclick="recouvrementEnvoiConfirmer(\''+id+'\')">'+lib+'</button>':'';
  }
- function envoiCanal(c){var ok=(state.prep&&state.prep.canaux)||[];if(ok.indexOf(c)<0)return;sel.canal=c;if(c==='email'&&!gmailOk())sel.mode='manuel';else if(c==='whatsapp'&&!waOk())sel.mode='manuel';else sel.mode='direct';envoiRendu();}
+ function envoiCanal(c){var ok=(state.prep&&state.prep.canaux)||[];
+  if(ok.indexOf(c)<0){   // canal indisponible : on dit pourquoi et on ouvre la saisie des contacts
+   var l=document.getElementById('rec-ligne-mode'),d=document.querySelector('#rec-modal-host details');if(d)d.open=true;
+   if(l)l.insertAdjacentHTML('afterbegin','<div class="msg-erreur" id="rec-canal-off">⚠️ '+(c==='email'?'Aucune adresse e-mail valide sur la fiche du client : saisissez-la dans « Contacts du client » ci-dessous.':'WhatsApp exige un numéro valide ET le consentement du client : renseignez-les dans « Contacts du client » ci-dessous.')+'</div>');
+   var o=document.getElementById('rec-canal-off');if(o&&o.parentNode.querySelectorAll('#rec-canal-off').length>1)o.remove();
+   return;}
+  sel.canal=c;if(c==='email'&&!gmailOk())sel.mode='manuel';else if(c==='whatsapp'&&!waOk())sel.mode='manuel';else sel.mode='direct';envoiRendu();}
  function envoiMode(m){sel.mode=m;envoiRendu();}
  async function contactSave(id){
   try{await api('contact_save',{facture_id:id,email:document.getElementById('rec-c-mail').value,phone:document.getElementById('rec-c-tel').value,whatsapp_consent:document.getElementById('rec-c-consent').checked});G.showToast?.('Contacts enregistrés.');await load();await envoiModal(id,true);}
