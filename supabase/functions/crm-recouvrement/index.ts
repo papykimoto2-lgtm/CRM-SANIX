@@ -115,9 +115,10 @@ async function preparerFacture(b:any,op:any){
   if(error) throw new Error(error.message); lien=data as any;
  }
  const url=lienFacture(base,lien!.token), v=msgVars(f,client,url);
- const em=messageEmail(v); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
+ const em=messageEmail(v,Date.now(),await premierEnvoi(f.id)); return {lien_id:lien!.id,url,niveau:em.niveau,niveau_libelle:LIBELLE_NIVEAU[em.niveau],retard:retardJours(v.echeance),canaux:canauxDisponibles(contact),email:{to:contact.email,subject:em.subject,body:em.body},whatsapp:{to:contact.phone,texte:texteWhatsapp(v),modele:MODELE_WA_FACTURE}};
 }
 /** Envoie le lien de la facture par le canal choisi ; journalise toujours (envoyé ou échec). */
+const premierEnvoi=async(fid:string)=>{const {count}=await db().from("crm_facture_envois").select("id",{count:"exact",head:true}).eq("facture_id",fid).eq("statut","envoye");return (count??0)===0;};
 async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automatique",op:any){
  const {f,client,contact}=await chargerFacture(factureId);
  if(!["impayee","partielle"].includes(f.statut)) throw new HttpError(409,"Cette facture n'est plus à régler : rien à envoyer.");
@@ -128,7 +129,7 @@ async function envoyerFacture(factureId:string,canal:Canal,mode:"manuel"|"automa
  const actor={user_id:op?.user_id??null,nom:op?.nom||"Envoi automatique des factures"};
  try{
   if(canal==="email"){
-   const m=messageEmail(v);
+   const m=messageEmail(v,Date.now(),await premierEnvoi(f.id));
    await sendMail(await gmailDeps(),actor,{client_rid:f.client_rid,to:dest,subject:m.subject,body:m.body,from_name:"SANIX AFRICA",relance_jours:7});
   }else{
    const last=await deps.store.lastInboundAt(dest);

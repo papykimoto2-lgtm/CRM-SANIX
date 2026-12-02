@@ -23,4 +23,8 @@ ok(new Set([-3, 3, 20, 45, 75].map((n) => niv(n).subject)).size === 5, "5 objets
 const w = m.varsWhatsapp(v);
 ok(w.length === 5 && w[0] === "Zahara" && w[2] === "1 234 567 FCFA" && w[4] === v.lien && !w.some((x) => /[\n\t]/.test(x)), "WhatsApp : 5 variables sans retour à la ligne");
 ok(m.texteWhatsapp(v).includes(v.lien) && m.MODELE_WA_FACTURE === "sanix_facture_envoi", "WhatsApp : texte et modèle");
+const prem = m.messageEmail(v, J(3)), suiv = m.messageEmail(v, J(3), false);
+ok(["COMMENT RÉGULARISER", "1. Retrouvez la facture SA-FAC-2026-004", "2. Payez par virement, Mobile Money ou chèque", "3. Indiquez la référence de la facture : SA-FAC-2026-004", "4. Envoyez la preuve de paiement", "J+15 (04/12/2026) : avertissement, support suspendu", "J+30 (19/12/2026) : mode lecture seule", "J+45 (03/01/2027) : création de documents bloquée", "J+60 (18/01/2027) : licence suspendue (export seul)", "J+90 (17/02/2027) : recouvrement (injonction de payer)", "contestez sous 5 jours ouvrés", "demande écrite à la comptabilité", "Aucune donnée n'est supprimée"].every((x) => prem.body.includes(x)), "premier courrier : procédure complète (régulariser, étapes datées J+15…J+90, aide, rassurance)");
+ok([-3, 3, 20, 45, 75].every((n) => m.messageEmail(v, J(n)).body.includes("COMMENT RÉGULARISER")), "procédure présente quel que soit le retard du premier courrier");
+ok(!suiv.body.includes("COMMENT RÉGULARISER") && suiv.body.includes(v.lien), "courriers suivants : message seul, sans répéter la procédure");
 console.log("\nEnvoi des factures (règles) : TOUT EST OK");

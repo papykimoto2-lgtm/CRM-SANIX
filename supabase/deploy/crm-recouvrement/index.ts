@@ -544,7 +544,27 @@ function canalAuto(cfg, c) {
 var LIBELLE_NIVEAU = { avant: "Envoi de la facture (avant \xE9ch\xE9ance)", rappel: "Rappel courtois", relance: "Relance", ferme: "Relance ferme", dernier: "Dernier avis avant contentieux" };
 var retardJours = (echeance, now = Date.now()) => Math.floor((now - Date.parse(echeance + "T00:00:00Z")) / 864e5);
 var niveauRetard = (j) => j < 0 ? "avant" : j <= 7 ? "rappel" : j < 30 ? "relance" : j < 60 ? "ferme" : "dernier";
-function messageEmail(v, now = Date.now()) {
+var ETAPES = [[15, "avertissement, support suspendu"], [30, "mode lecture seule"], [45, "cr\xE9ation de documents bloqu\xE9e"], [60, "licence suspendue (export seul)"], [90, "recouvrement (injonction de payer)"]];
+var ajouterJours = (iso, n) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+function procedureTexte(v) {
+  return [
+    "COMMENT R\xC9GULARISER",
+    `1. Retrouvez la facture ${v.numero} (lien ci-dessus) aupr\xE8s de votre comptabilit\xE9.`,
+    "2. Payez par virement, Mobile Money ou ch\xE8que.",
+    `3. Indiquez la r\xE9f\xE9rence de la facture : ${v.numero}.`,
+    "4. Envoyez la preuve de paiement \xE0 notre comptabilit\xE9 en r\xE9pondant \xE0 ce message.",
+    "",
+    `\xC9TAPES EN CAS DE NON-R\xC8GLEMENT (\xE0 compter de l'\xE9ch\xE9ance du ${dateFr(v.echeance)})`,
+    ...ETAPES.map(([j, t]) => `J+${j} (${dateFr(ajouterJours(v.echeance, j))}) : ${t}`),
+    "",
+    "AIDE",
+    "- Erreur ou litige : contestez sous 5 jours ouvr\xE9s.",
+    "- \xC9ch\xE9ancier : demande \xE9crite \xE0 la comptabilit\xE9.",
+    "",
+    "Votre logiciel reste pleinement utilisable. Aucune donn\xE9e n'est supprim\xE9e."
+  ].join("\n");
+}
+function messageEmail(v, now = Date.now(), premier = true) {
   const j = retardJours(v.echeance, now), niveau = niveauRetard(j), ech = dateFr(v.echeance), solde = fcfa(v.reste);
   const lien = `Consulter, imprimer ou enregistrer la facture en PDF :
 ${v.lien}`;
@@ -578,10 +598,10 @@ Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative de r\x
   };
   return { niveau, subject: T[niveau].subject, body: `Bonjour ${v.nom},
 
-${T[niveau].corps}${fin}` };
+${T[niveau].corps}${premier ? "\n\n" + procedureTexte(v) : ""}${fin}` };
 }
 var varsWhatsapp = (v) => [v.nom, v.numero, fcfa(v.reste), dateFr(v.echeance), v.lien];
-var texteWhatsapp = (v) => `Bonjour ${v.nom}, voici votre facture ${v.numero} (solde restant : ${fcfa(v.reste)}, \xE9ch\xE9ance ${dateFr(v.echeance)}). Consultez-la et enregistrez-la en PDF ici : ${v.lien} \u2014 SANIX AFRICA.`;
+var texteWhatsapp = (v) => `Bonjour ${v.nom}, voici votre facture ${v.numero} (solde restant : ${fcfa(v.reste)}, \xE9ch\xE9ance ${dateFr(v.echeance)}). Facture, proc\xE9dure de r\xE8glement et PDF ici : ${v.lien} \u2014 SANIX AFRICA.`;
 
 // functions/crm-recouvrement/index.ts
 var PALIERS = [15, 30, 45, 60, 90];
@@ -709,9 +729,13 @@ async function preparerFacture(b, op) {
     lien = data;
   }
   const url = lienFacture(base, lien.token), v = msgVars(f, client, url);
-  const em = messageEmail(v);
+  const em = messageEmail(v, Date.now(), await premierEnvoi(f.id));
   return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
 }
+var premierEnvoi = async (fid) => {
+  const { count } = await db().from("crm_facture_envois").select("id", { count: "exact", head: true }).eq("facture_id", fid).eq("statut", "envoye");
+  return (count ?? 0) === 0;
+};
 async function envoyerFacture(factureId, canal, mode, op) {
   const { f, client, contact } = await chargerFacture(factureId);
   if (!["impayee", "partielle"].includes(f.statut)) throw new HttpError(409, "Cette facture n'est plus \xE0 r\xE9gler : rien \xE0 envoyer.");
@@ -724,7 +748,7 @@ async function envoyerFacture(factureId, canal, mode, op) {
   const actor = { user_id: op?.user_id ?? null, nom: op?.nom || "Envoi automatique des factures" };
   try {
     if (canal === "email") {
-      const m = messageEmail(v);
+      const m = messageEmail(v, Date.now(), await premierEnvoi(f.id));
       await sendMail(await gmailDeps(), actor, { client_rid: f.client_rid, to: dest, subject: m.subject, body: m.body, from_name: "SANIX AFRICA", relance_jours: 7 });
     } else {
       const last = await deps.store.lastInboundAt(dest);

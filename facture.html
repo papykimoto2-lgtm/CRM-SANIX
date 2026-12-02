@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer">
 <title>Votre facture — SANIX AFRICA</title>
-<style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f1f5f9;color:#0f172a}#m{padding:48px 16px;text-align:center}.bar{position:sticky;top:0;background:#1f3566;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:5}.bar button{background:#fff;color:#1f3566;border:0;border-radius:8px;padding:9px 16px;font-weight:700;font-size:14px;cursor:pointer}@media print{.bar{display:none}}</style></head>
+<style>body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f1f5f9;color:#0f172a}#m{padding:48px 16px;text-align:center}.bar{position:sticky;top:0;background:#1f3566;color:#fff;padding:10px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;z-index:5}.proc{background:#fff;border-bottom:1px solid #cbd5e1;padding:14px 16px;font-size:14px;line-height:1.5}.proc h2{font-size:13px;letter-spacing:.5px;color:#475569;margin:12px 0 4px}.proc ol,.proc ul{margin:0;padding-left:22px}.proc .ok{background:#ecf5ee;border-left:4px solid #1f7a3a;padding:8px 12px;margin-top:12px}.proc button{background:#eef2f7;color:#1f3566}.bar button{background:#fff;color:#1f3566;border:0;border-radius:8px;padding:9px 16px;font-weight:700;font-size:14px;cursor:pointer}@media print{.bar{display:none}}</style></head>
 <body><div id="m">Chargement de votre facture…</div>
 <script>
 (function(){
@@ -11,10 +11,21 @@
   .then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Erreur');return j;});})
   .then(function(j){
    document.title='Facture '+j.numero+' — SANIX AFRICA';
-   var f=document.createElement('iframe');f.setAttribute('sandbox','allow-modals allow-same-origin');f.style.cssText='border:0;width:100%;height:calc(100vh - 56px);background:#fff';f.srcdoc=j.html;
+   var f=document.createElement('iframe');f.setAttribute('sandbox','allow-modals allow-same-origin');f.style.cssText='border:0;width:100%;height:calc(100vh - 56px);background:#fff;display:block';f.srcdoc=j.html;
    var bar=document.createElement('div');bar.className='bar';bar.innerHTML='<span>Facture '+String(j.numero).replace(/[<>&"]/g,'')+'</span>';
    var b=document.createElement('button');b.textContent='Imprimer / Enregistrer en PDF';b.onclick=function(){try{f.contentWindow.focus();f.contentWindow.print();}catch(e){window.print();}};bar.appendChild(b);
-   document.body.replaceChildren(bar,f);
+   var parts=[bar];
+   if(j.echeance&&j.reste>0&&(j.statut==='impayee'||j.statut==='partielle')){
+    var E=[[15,'Avertissement, support suspendu'],[30,'Mode lecture seule'],[45,'Création de documents bloquée'],[60,'Licence suspendue (export seul)'],[90,'Recouvrement (injonction de payer)']];
+    var fr=function(d){return d.split('-').reverse().join('/');},add=function(n){return new Date(Date.parse(j.echeance+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);};
+    var P=document.createElement('div');P.className='proc';
+    P.innerHTML='<h2>1. COMMENT RÉGULARISER</h2><ol><li>Retrouver la facture ci-dessous auprès de votre comptabilité.</li><li>Payer par virement, Mobile Money ou chèque.</li><li>Indiquer la référence de la facture : '+String(j.numero).replace(/[<>&"]/g,'')+'.</li><li>Envoyer la preuve à la comptabilité de SANIX AFRICA.</li></ol>'+
+     '<h2>2. ÉTAPES EN CAS DE NON-RÈGLEMENT</h2><ul>'+E.map(function(e){return '<li><b>J+'+e[0]+'</b> ('+fr(add(e[0]))+') : '+e[1]+'</li>';}).join('')+'</ul>'+
+     '<h2>3. AIDE</h2><ul><li>Erreur ou litige : contester sous 5 jours ouvrés.</li><li>Échéancier : demande écrite à la comptabilité.</li></ul>'+
+     '<div class="ok">Le logiciel reste pleinement utilisable. Aucune donnée n’est supprimée.</div>';
+    P.style.display='none';var t=document.createElement('button');t.textContent='Procédure de règlement';t.onclick=function(){var o=P.style.display==='none';P.style.display=o?'block':'none';f.style.height=o?'60vh':'calc(100vh - 56px)';};bar.insertBefore(t,b);parts.push(P);
+   }
+   parts.push(f);document.body.replaceChildren.apply(document.body,parts);
   }).catch(function(e){m.textContent='Cette facture n’est plus disponible ('+e.message+'). Contactez SANIX AFRICA.';});
 })();
 </script></body></html>

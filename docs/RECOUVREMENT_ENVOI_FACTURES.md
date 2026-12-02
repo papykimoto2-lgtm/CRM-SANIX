@@ -7,6 +7,9 @@ Registre → **📤 Envoyer** (manuel) ou **Envoi automatique** (carte « Envoi 
 - Le client reçoit un **lien personnel** `…/facture.html?t=<jeton>` (jeton aléatoire 192 bits, 90 jours, page `noindex`) : consultation, impression, PDF.
 - Un lien déjà envoyé reste valable (instantané identique = même jeton). Facture annulée ou lien expiré : lien fermé.
 
+## Premier courrier = procédure complète
+Le premier e-mail envoyé pour une facture contient : **comment régulariser** (4 étapes), **étapes en cas de non-règlement** avec dates calculées (J+15 avertissement/support suspendu · J+30 lecture seule · J+45 création de documents bloquée · J+60 licence suspendue, export seul · J+90 recouvrement, injonction de payer), **aide** (contestation sous 5 jours ouvrés, échéancier sur demande écrite) et la rassurance « logiciel pleinement utilisable, aucune donnée supprimée ». Les courriers suivants ne la répètent pas. La page `facture.html` (lien WhatsApp compris) affiche la même procédure via le bouton « Procédure de règlement ».
+
 ## Manuel
 Aperçu du message → choix du canal → « Envoyer maintenant ». Canal grisé si contact absent. WhatsApp : numéro valide **et** consentement enregistré.
 
@@ -16,7 +19,7 @@ Canal : e-mail · WhatsApp · e-mail sinon WhatsApp. Chaque facture impayée ave
 ## Prérequis
 - E-mail : Gmail connecté (Paramétrage → e-mail).
 - WhatsApp : modèle Meta **`sanix_facture_envoi`** (catégorie Utility, fr) approuvé :
-  `Bonjour {{1}}, voici votre facture {{2}} (solde restant : {{3}}, échéance {{4}}). Consultez-la et enregistrez-la en PDF ici : {{5}} — SANIX AFRICA.`
+  `Bonjour {{1}}, voici votre facture {{2}} (solde restant : {{3}}, échéance {{4}}). Facture, procédure de règlement et PDF ici : {{5}} — SANIX AFRICA.`
   Texte libre uniquement si le client a écrit il y a moins de 24 h (envoi manuel).
 - Édition automatique : activer depuis l'adresse https du CRM (mémorisée dans `crm_recouvrement_config.lien_base`).
 
