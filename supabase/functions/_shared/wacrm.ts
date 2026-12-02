@@ -94,7 +94,7 @@ async function poster(d: Deps, phoneId: string, token: string, payload: unknown)
 // ───────────────────────── Envoi ─────────────────────────
 export type SendTemplateInput = { client_rid?: string | null; to: string; template: string; lang?: string; params?: unknown[]; preview: string; consent: boolean };
 /** Envoie un modèle approuvé à un prospect. `preview` = le texte tel que le destinataire le lira (conservé dans l'historique). */
-export async function sendTemplate(d: Deps, op: { user_id: string; nom: string }, i: SendTemplateInput): Promise<{ id: string; wa_message_id: string }> {
+export async function sendTemplate(d: Deps, op: { user_id: string | null; nom: string }, i: SendTemplateInput): Promise<{ id: string; wa_message_id: string }> {
   if (i.consent !== true) throw new WaError(400, "Confirmez que le destinataire a accepté d'être contacté sur WhatsApp");
   const to = normPhone(i.to); if (!to) throw new WaError(400, "Numéro WhatsApp invalide");
   const template = String(i.template ?? "").trim(); if (!/^[a-z0-9_]{1,512}$/.test(template)) throw new WaError(400, "Nom de modèle invalide (minuscules, chiffres et _ uniquement)");
@@ -106,7 +106,7 @@ export async function sendTemplate(d: Deps, op: { user_id: string; nom: string }
   await garde(d, to, { template });
   const payload = { messaging_product: "whatsapp", recipient_type: "individual", to, type: "template",
     template: { name: template, language: { code: lang }, ...(params.length ? { components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } : {}) } };
-  const base: MsgRow = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };
+  const base: MsgRow = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id ?? null, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };
   const r = await poster(d, phoneId, token, payload);
   if (!r.ok) {
     await d.store.insertMessage({ ...base, status: "echec", error: r.message });

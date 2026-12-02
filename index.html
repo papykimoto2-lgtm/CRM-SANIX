@@ -28,6 +28,7 @@ try{var _t=localStorage.getItem("sanix_theme");if(_t&&_t!=="turquoise")document.
 <script src="shared/credit_ia.js" defer></script>
 <script src="shared/renouvellements.js" defer></script>
 <script src="shared/paiements.js" defer></script>
+<script src="shared/recouvrement.js" defer></script>
 <script src="shared/strategie.js" defer></script>
 <script src="shared/afaire.js" defer></script>
 <script src="shared/terrain.js" defer></script>
@@ -3173,6 +3174,8 @@ Seriez-vous disponible pour une démonstration {rdv} ?
       </div>
       <div id="ql-list" data-paginate="pages" data-pg-size="25" data-pg-sizes="10,25,50,100"></div>
     </div>
+
+    <div id="view-recouvrement" class="hidden fade-in"><div id="recouvrement-root"><div class="card"><p class="muted">Chargement du module de recouvrement…</p></div></div></div>
 
     <div id="view-comptabilite" class="hidden fade-in">
       <div class="flex justify-between items-center" style="flex-wrap:wrap;gap:8px;margin-bottom:6px">
@@ -6452,7 +6455,7 @@ const NAV_GROUPS = {
   convaincre:{views:[['marketing','🎯 Moteur Marketing'],['messagerie','💬 Messagerie'],['logiciels','💻 Catalogue'],['presentations','🎬 Démos']], badges:['sb-pres-badge']},
   ventes:    {views:[['pipeline','🎯 Pipeline'],['qualification','✅ Qualification'],['strategie','🎯 Stratégie par logiciel'],['conversion','🚀 Relances prioritaires'],['commandes','🛒 Commandes'],['contrats','📝 Contrats']], badges:['sb-conv-badge','sb-cmd-badge','sb-contrat-badge']},
   livraison: {views:[['licences','🔑 Licences'],['planning','📅 Planning déploiement']], badges:['sb-lic-badge']},
-  finance:   {views:[['comptabilite','📒 Comptabilité'],['commissions','💰 Commissions'],['financement','🏦 Financement'],['levee','🚀 Levée de fonds']], badges:['sb-compta-badge','sb-comm-badge']},
+  finance:   {views:[['comptabilite','📒 Comptabilité'],['recouvrement','⚖️ Recouvrement'],['commissions','💰 Commissions'],['financement','🏦 Financement'],['levee','🚀 Levée de fonds']], badges:['sb-compta-badge','sb-comm-badge']},
   apres:     {views:[['apresvente','🔁 Renouvellements & fidélisation']], badges:[]},
   pilot:     {views:[['direction','👔 Direction'],['budget','💶 Budget & actions'],['aisales','🤖 Directeur IA'],['creditia','💳 Crédit IA'],['cockpit','🧠 Cockpit IA'],['intel','🧬 Intelligence']], badges:['sb-ais-badge']},
   reglages:  {views:[['equipe','🏆 Équipe & Apporteurs'],['documents','📄 Documents & Modèles'],['parametrage','🛠️ Paramétrage']], badges:['sb-app-badge','sb-doc-badge']}
@@ -6783,7 +6786,7 @@ function navigate(view, el) {
   document.getElementById('topbar-title').textContent = {
     dashboard:'Tableau de bord',bureau:'Bureau du jour',budget:'Budget & plan d\'actions',pipeline:'Pipeline Commercial',clients:'Clients & Prospects',
     intel:'CRM Intelligence',agenda:'Agenda intelligent',marketing:'Moteur Marketing',journal:'Journal & PV de contact',direction:'Direction & Cockpit',cockpit:'Cockpit IA',aisales:'Directeur commercial IA',conversion:'Moteur de Conversion',logiciels:'Catalogue Logiciels',equipe:'Équipe & Apporteurs',apporteurs:'Apporteurs d\'affaires',commissions:'Gestion des Commissions',carte:'Carte & Géolocalisation',
-    planning:'Planning Déploiement',rapports:'Rapports Terrain',terrain:'Terrain — tournées & géolocalisation',messagerie:'Messagerie',
+    planning:'Planning Déploiement',recouvrement:'Recouvrement & factures',rapports:'Rapports Terrain',terrain:'Terrain — tournées & géolocalisation',messagerie:'Messagerie',
     parametrage:'Paramétrage',apresvente:'Après-vente & fidélisation',qualification:'Qualification des prospects',strategie:'Stratégie par logiciel',
     presentations:'Présentations & Démos',commandes:'Commandes Clients',contrats:'Contrats & Conventions',
     licences:'Licences Attribuées',documents:'Documents & Modèles',comptabilite:'Comptabilité SYSCOHADA',financement:'Financement',levee:'Levée de fonds',creditia:'Crédit IA'
@@ -9964,19 +9967,19 @@ const ROLE_BG = {
   apporteur:'#FFFBEB'
 };
 const PERMISSIONS = {
-  super_admin:['bureau','qualification','strategie','budget','financement','levee','creditia','aisales','journal','dashboard','pipeline','clients','logiciels','equipe','commissions','messagerie','carte','terrain','planning','rapports','users','parametrage','parametres'],
-  manager:    ['bureau','qualification','strategie','budget','financement','levee','creditia','aisales','journal','dashboard','pipeline','clients','logiciels','equipe','commissions','messagerie','carte','terrain','planning','rapports'],
+  super_admin:['bureau','qualification','strategie','budget','financement','recouvrement','levee','creditia','aisales','journal','dashboard','pipeline','clients','logiciels','equipe','commissions','messagerie','carte','terrain','planning','rapports','users','parametrage','parametres'],
+  manager:    ['bureau','qualification','strategie','budget','financement','recouvrement','levee','creditia','aisales','journal','dashboard','pipeline','clients','logiciels','equipe','commissions','messagerie','carte','terrain','planning','rapports'],
   commercial: ['qualification','strategie','journal','dashboard','pipeline','clients','logiciels','messagerie','carte','terrain','rapports'],
   apporteur:  ['pipeline','clients','messagerie','rapports'],
 };
 const PERM_LABELS = {
   dashboard:'Tableau de bord',pipeline:'Pipeline',clients:'Clients',logiciels:'Logiciels',
   equipe:'Équipe',commissions:'Commissions',messagerie:'Messagerie',carte:'Carte',terrain:'Terrain',planning:'Planning',
-  rapports:'Rapports',aisales:'Directeur IA',users:'Gestion utilisateurs',parametrage:'Paramétrage',parametres:'Sync cloud'
+  rapports:'Rapports',recouvrement:'Recouvrement',aisales:'Directeur IA',users:'Gestion utilisateurs',parametrage:'Paramétrage',parametres:'Sync cloud'
 };
 const PERM_ICONS = {
   dashboard:'📊',pipeline:'🎯',clients:'👤',logiciels:'💻',equipe:'🏆',
-  commissions:'💰',messagerie:'💬',carte:'🗺️',planning:'📅',rapports:'📋',aisales:'🤖',users:'🔐',parametrage:'🛠️',parametres:'⚙️'
+  commissions:'💰',recouvrement:'⚖️',messagerie:'💬',carte:'🗺️',planning:'📅',rapports:'📋',aisales:'🤖',users:'🔐',parametrage:'🛠️',parametres:'⚙️'
 };
 
 // Raw user store — passwords hashed on init
