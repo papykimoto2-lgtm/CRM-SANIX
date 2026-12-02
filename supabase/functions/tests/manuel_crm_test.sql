@@ -1,14 +1,17 @@
 -- Manuel de procédures du CRM : contenu amorcé, recherche par mots et par onglet, droits, écriture réservée à la direction.
 begin;
 do $test$
-declare v_dir uuid := gen_random_uuid(); v_com uuid := gen_random_uuid(); v_n int; v_ok boolean; r record;
+declare v_dir uuid := gen_random_uuid(); v_com uuid := gen_random_uuid(); v_n int; v_ok boolean; r record; v_code text;
 begin
   insert into auth.users(id) values (v_dir), (v_com);
   insert into public.ai_operators(user_id, nom, role) values (v_dir, 'Direction manuel', 'direction'), (v_com, 'Commercial manuel', 'commercial');
   select count(*) into v_n from public.ai_manuel;
-  if v_n < 40 then raise exception 'Manuel amorcé attendu (>= 40 sections), % trouvées', v_n; end if;
+  if v_n < 50 then raise exception 'Manuel amorcé attendu (>= 50 sections), % trouvées', v_n; end if;
   if not exists (select 1 from public.ai_manuel where vue = 'commandes') then raise exception 'Section Commandes absente'; end if;
 
+  foreach v_code in array array['proc_salle_controle', 'proc_jarvis_utilisation', 'proc_connecteurs', 'proc_planification_envois', 'proc_whatsapp_dg', 'proc_relance_auto', 'proc_parametrage_agents', 'proc_memoire_jarvis'] loop
+    if not exists (select 1 from public.ai_manuel where code = v_code and length(contenu) > 300) then raise exception 'Section % absente', v_code; end if;
+  end loop;
   -- service_role (Jarvis) : recherche par mots de la question
   perform set_config('request.jwt.claim.role', 'service_role', true);
   select * into r from public.ai_manuel_chercher('Comment enregistrer un paiement sur une commande ?', null, 3) limit 1;
