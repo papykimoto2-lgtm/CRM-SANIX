@@ -10,6 +10,12 @@ Registre → **📤 Envoyer** (manuel) ou **Envoi automatique** (carte « Envoi 
 ## Premier courrier = procédure complète
 Le premier e-mail envoyé pour une facture reprend **mot pour mot le bandeau déjà affiché dans le logiciel du client** : 1. Régulariser (4 étapes) · 2. Étapes à venir, dates calculées (J+15 Avertissement, support suspendu · J+30 Mode lecture seule · J+45 Création de documents bloquée · J+60 Licence suspendue (export seul) · J+90 Recouvrement (injonction de payer)) · 3. Aide (contester sous 5 jours ouvrés, échéancier sur demande écrite) · « Le logiciel reste pleinement utilisable. Aucune donnée n'est supprimée. » Les 5 préavis WhatsApp J+15…J+90 annoncent les mêmes étapes. Les courriers suivants ne la répètent pas. La page `facture.html` (lien WhatsApp compris) affiche la même procédure via le bouton « Régulariser ».
 
+## Parcours = celui de la Messagerie commerciale
+Fenêtre « 📤 Envoyer la facture » : **1 · Canal** (WhatsApp / Email) · **2 · Destinataire** (contacts saisissables) · **3 · Message** (aperçu exact : objet + texte). Deux modes, comme dans la Messagerie : **⚡ Envoi direct (API)** (Gmail / API WhatsApp, modèle Meta) ou **👆 Un par un (manuel)** (la messagerie ou WhatsApp s'ouvre avec le message prêt ; « ✅ C'est envoyé » consigne l'envoi). Rien ne part sans clic.
+
+## Automatique avec validation (par défaut)
+En mode automatique, le CRM **prépare** le message exact de chaque facture impayée et le place dans « ✉️ Messages à valider » : la Direction le lit, puis **⚡ Envoyer ce message** (texte envoyé tel que lu, jamais recomposé) ou **Rejeter** (jamais re-préparé). Un message devient « périmé » si la facture change entre-temps (paiement). Décocher la validation = envoi direct sans relecture (confirmation demandée).
+
 ## Manuel
 Aperçu du message → choix du canal → « Envoyer maintenant ». Canal grisé si contact absent. WhatsApp : numéro valide **et** consentement enregistré.
 
