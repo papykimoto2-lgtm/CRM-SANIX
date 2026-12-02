@@ -68,3 +68,4 @@ select cron.schedule('ai-memoire-autopilote', '30 2 * * *', 'select public.ai_me
 
 select jobname as "tâche planifiée", schedule as "cadence", active as "active"
   from cron.job where jobname like 'ai-%' or jobname like 'crm-%' order by jobname;
+select cron.schedule('ai-missions-gardien', '*/10 * * * *', 'select public.ai_missions_gardien()');
