@@ -16,3 +16,10 @@ assert.deepStrictEqual(cl.map((h) => h.url), ["https://www.bceao.int/fr/taux", "
 assert.strictEqual(cl[0].extrait, "Taux minimum de soumission : 3,50 %", "extrait = texte cité"); assert.strictEqual(cl[1].extrait, "Le taux directeur est de 3,5 %.", "repli sur la synthèse");
 assert.deepStrictEqual(hitsFromClaudeContent(null), []);
 console.log("recherche (normalisation) : OK");
+{
+  const cache = "​‮", tag = String.fromCodePoint(0xE0049, 0xE0067, 0xE006E);
+  const h2 = normalizeHits({ data: { web: [{ url: "https://exemple.com/a", title: "Titre" + cache + " propre" + tag, description: "Extrait" + cache + " caché" + tag }] } });
+  assert.strictEqual(h2[0].titre, "Titre propre", "titre : caractères invisibles retirés");
+  assert.strictEqual(h2[0].extrait, "Extrait caché", "extrait : caractères invisibles retirés");
+  console.log("recherche (Unicode invisible) : OK");
+}

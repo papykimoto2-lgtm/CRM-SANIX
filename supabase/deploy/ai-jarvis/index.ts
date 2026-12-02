@@ -1,5 +1,11 @@
 // functions/_shared/core.ts
 import { createClient } from "npm:@supabase/supabase-js@2.110.0";
+
+// functions/_shared/sensible.ts
+var INVISIBLE = /[\u200B-\u200F\u2028-\u202F\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB\u00AD\u034F\u061C\u180E\u{E0001}\u{E0020}-\u{E007F}]/gu;
+var stripInvisibleUnicode = (text) => String(text ?? "").replace(INVISIBLE, "");
+
+// functions/_shared/core.ts
 function env(name, required = true) {
   const v = Deno.env.get(name) ?? "";
   if (required && !v) throw new Error(`Variable d'environnement manquante : ${name}`);
@@ -210,7 +216,7 @@ function normalizeHits(raw, max = 5) {
     }
     if (seen.has(url)) continue;
     seen.add(url);
-    const clip2 = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+    const clip2 = (v, n) => stripInvisibleUnicode(v).replace(/\s+/g, " ").trim().slice(0, n);
     out.push({ titre: clip2(x.title, 160), url, extrait: clip2(x.description ?? x.snippet, 400) });
     if (out.length >= max) break;
   }
@@ -502,7 +508,7 @@ DIALOGUE DU DIRECTEUR : la section DERNIERS \xC9CHANGES AVEC LE DIRECTEUR G\xC9N
 Pour une simple question, actions = []. Remplis les champs inutiles d'une action avec une cha\xEEne vide (priorite 0, jours 0).
 Si la demande est ambigu\xEB, pose UNE question courte.`;
 var clipS = (s, n) => {
-  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  const t = stripInvisibleUnicode(s).replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n - 1) + "\u2026" : t;
 };
 var fmtDate = (v) => {

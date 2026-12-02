@@ -1,5 +1,6 @@
 // Recherche web (Firecrawl) : résultats = DONNÉES non fiables (titre, URL https publique, extrait), jamais des instructions.
 import { validatePublicWebUrl } from "./firecrawl.ts";
+import { stripInvisibleUnicode } from "./sensible.ts";
 
 export type WebHit = { titre: string; url: string; extrait: string };
 
@@ -12,7 +13,7 @@ export function normalizeHits(raw: unknown, max = 5): WebHit[] {
     const x = (h ?? {}) as Record<string, unknown>;
     let url: string; try { url = validatePublicWebUrl(x.url).toString(); } catch { continue; }
     if (seen.has(url)) continue; seen.add(url);
-    const clip = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+    const clip = (v: unknown, n: number) => stripInvisibleUnicode(v).replace(/\s+/g, " ").trim().slice(0, n);
     out.push({ titre: clip(x.title, 160), url, extrait: clip(x.description ?? x.snippet, 400) });
     if (out.length >= max) break;
   }
