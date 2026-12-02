@@ -18,6 +18,14 @@ begin
   begin update public.crm_facture_file set statut = 'bizarre' where id = v_q; raise exception 'Statut inconnu accepté'; exception when check_violation then null; end;
   begin insert into public.crm_facture_file(facture_id, canal, destinataire, corps, reste) values (v_f, 'sms', 'x', 'y', 1); raise exception 'Canal inconnu accepté'; exception when check_violation then null; end;
 
+  -- relances : type de message et palier
+  update public.crm_facture_file set statut = 'a_valider', type_message = 'relance', palier = 15, modele = 'sanix_recouvrement_j15' where id = v_q;
+  if (select type_message || palier from public.crm_facture_file where id = v_q) <> 'relance15' then raise exception 'Type de relance non enregistré'; end if;
+  begin update public.crm_facture_file set palier = 20 where id = v_q; raise exception 'Palier inconnu accepté'; exception when check_violation then null; end;
+  begin update public.crm_facture_file set type_message = 'autre' where id = v_q; raise exception 'Type de message inconnu accepté'; exception when check_violation then null; end;
+  insert into public.crm_facture_envois(facture_id, canal, mode, destinataire, statut, palier) values (v_f, 'whatsapp', 'manuel', '2250100000000', 'envoye', 30);
+  begin insert into public.crm_facture_envois(facture_id, canal, mode, destinataire, statut, palier) values (v_f, 'email', 'manuel', 'a@b.ci', 'envoye', 31); raise exception 'Palier invalide accepté dans le journal'; exception when check_violation then null; end;
+
   set local role authenticated;
   perform set_config('request.jwt.claim.role', 'authenticated', true);
   begin insert into public.crm_facture_file(facture_id, canal, destinataire, corps, reste) values (v_f, 'email', 'x', 'y', 1); raise exception 'authenticated ne doit pas écrire la file'; exception when insufficient_privilege then null; end;

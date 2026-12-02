@@ -602,24 +602,93 @@ ${T[niveau].corps}${premier ? "\n\n" + procedureTexte(v) : ""}${fin}` };
 }
 var varsWhatsapp = (v) => [v.nom, v.numero, fcfa(v.reste), dateFr(v.echeance), v.lien];
 var texteWhatsapp = (v) => `Bonjour ${v.nom}, voici votre facture ${v.numero} (solde restant : ${fcfa(v.reste)}, \xE9ch\xE9ance ${dateFr(v.echeance)}). Facture, proc\xE9dure de r\xE8glement et PDF ici : ${v.lien} \u2014 SANIX AFRICA.`;
+var PALIERS_RELANCE = [15, 30, 45, 60, 90];
+var EMETTEUR_RELANCE = "SANIX AFRICA";
+var MODELES_RELANCE = { 15: "sanix_recouvrement_j15", 30: "sanix_recouvrement_j30", 45: "sanix_recouvrement_j45", 60: "sanix_recouvrement_j60", 90: "sanix_recouvrement_j90" };
+var LIBELLE_RELANCE = {
+  15: "J+15 \xB7 avant le passage en lecture seule",
+  30: "J+30 \xB7 avant le blocage de cr\xE9ation de documents",
+  45: "J+45 \xB7 avant la suspension de licence",
+  60: "J+60 \xB7 avant le recouvrement contentieux",
+  90: "J+90 \xB7 dernier avis avant transmission contentieuse"
+};
+function logicielDe(designation) {
+  const m = /—\s*([^()]+?)\s*(?:\(|$)/.exec(String(designation ?? ""));
+  return m && m[1].trim() ? m[1].trim() : "";
+}
+var palierDu = (retard, dernier) => [...PALIERS_RELANCE].reverse().find((p) => retard >= p && p > dernier) ?? null;
+var palierEnvoyable = (p, retard, dernier) => PALIERS_RELANCE.includes(p) && retard >= p && p > dernier;
+var R = {
+  15: {
+    subject: "Facture {n} impay\xE9e \u2014 passage en lecture seule dans 15 jours",
+    service: "Service Comptabilit\xE9",
+    vars: (v) => [v.nom, v.numero, fcfa(v.reste)],
+    corps: (b, lg) => `Nous vous rappelons que votre facture n\xB0 {n}, d'un montant de {m}, demeure impay\xE9e.
+
+${b(`Nous vous informons que dans 15 jours, votre compte ${lg} passera en mode lecture seule`)}, conform\xE9ment \xE0 notre proc\xE9dure de recouvrement.
+
+Afin d'\xE9viter cette restriction, nous vous invitons \xE0 r\xE9gulariser votre facture d\xE8s maintenant ou \xE0 contacter notre comptabilit\xE9 pour convenir d'un \xE9ch\xE9ancier.`
+  },
+  30: {
+    subject: "Facture {n} impay\xE9e \u2014 blocage de la cr\xE9ation de documents dans 15 jours",
+    service: "Service Recouvrement",
+    vars: (v) => [v.nom, v.numero],
+    corps: (b, lg) => `Malgr\xE9 nos pr\xE9c\xE9dentes relances, votre facture n\xB0 {n} reste impay\xE9e.
+
+${b(`Nous vous informons que dans 15 jours, la cr\xE9ation de nouveaux documents dans ${lg} sera bloqu\xE9e.`)}
+
+Pour conserver toutes les fonctionnalit\xE9s de votre logiciel, nous vous invitons \xE0 r\xE9gulariser votre situation avant cette \xE9ch\xE9ance.
+
+Notre service comptabilit\xE9 reste \xE0 votre disposition.`
+  },
+  45: {
+    subject: "Facture {n} impay\xE9e \u2014 suspension de licence dans 15 jours",
+    service: "Service Recouvrement",
+    vars: (v) => [v.nom],
+    corps: (b, lg) => `Votre situation de paiement demeure irr\xE9guli\xE8re malgr\xE9 nos pr\xE9c\xE9dentes notifications.
+
+${b(`Nous vous informons que dans 15 jours, votre licence ${lg} sera suspendue. Seules les op\xE9rations d'exportation de vos donn\xE9es resteront accessibles.`)}
+
+Nous vous invitons \xE0 effectuer votre r\xE8glement avant cette date afin d'\xE9viter cette suspension.
+
+Pour toute demande d'\xE9ch\xE9ancier, contactez notre service comptabilit\xE9.`
+  },
+  60: {
+    subject: "Facture {n} impay\xE9e \u2014 transmission au contentieux possible dans 30 jours",
+    service: "Direction G\xE9n\xE9rale",
+    vars: (v) => [v.nom, v.numero],
+    corps: (b) => `Nous constatons qu'\xE0 ce jour, votre facture n\xB0 {n} demeure impay\xE9e malgr\xE9 les diff\xE9rentes mesures de restriction appliqu\xE9es \xE0 votre compte.
+
+${b("Nous vous informons que dans 30 jours, votre dossier pourra \xEAtre transmis au service contentieux en vue d'engager une proc\xE9dure de recouvrement, notamment une injonction de payer.")}
+
+Nous vous invitons \xE0 r\xE9gulariser votre situation ou \xE0 prendre contact avec notre Direction Administrative et Financi\xE8re avant cette \xE9ch\xE9ance.`
+  },
+  90: {
+    subject: "Dernier avis : facture {n} impay\xE9e \u2014 transmission au contentieux",
+    service: "Direction G\xE9n\xE9rale",
+    vars: (v) => [v.nom, v.numero, fcfa(v.reste)],
+    corps: (b) => `Malgr\xE9 nos multiples relances et les mesures pr\xE9c\xE9demment annonc\xE9es, votre facture n\xB0 {n}, d'un montant de {m}, reste impay\xE9e.
+
+${b("Nous vous informons que votre dossier est d\xE9sormais susceptible d'\xEAtre transmis au service contentieux pour engagement de la proc\xE9dure de recouvrement.")}
+
+Nous vous invitons \xE0 prendre imm\xE9diatement contact avec notre Direction pour une derni\xE8re possibilit\xE9 de r\xE9gularisation amiable.`
+  }
+};
+function messageRelance(p, v, canal) {
+  const c = R[p], lg = v.logiciel?.trim() || "SANIX", wa = canal === "whatsapp";
+  const gras = (s) => wa ? `*${s}*` : s;
+  const fill = (s) => s.replaceAll("{n}", v.numero).replaceAll("{m}", fcfa(v.reste));
+  const body = `Bonjour ${v.nom},
+
+${fill(c.corps(gras, lg))}
+
+Facture et proc\xE9dure de r\xE9gularisation : ${v.lien}
+
+${EMETTEUR_RELANCE} \u2013 ${c.service}.`;
+  return { subject: fill(c.subject), body, vars: [...c.vars(v), v.lien] };
+}
 
 // functions/crm-recouvrement/index.ts
-var PALIERS = [15, 30, 45, 60, 90];
-var MODELES = {
-  15: "sanix_recouvrement_j15",
-  30: "sanix_recouvrement_j30",
-  45: "sanix_recouvrement_j45",
-  60: "sanix_recouvrement_j60",
-  90: "sanix_recouvrement_j90"
-};
-var AIDE = " Erreur ou litige : contestez sous 5 jours ouvr\xE9s. \xC9ch\xE9ancier : demande \xE9crite \xE0 la comptabilit\xE9.";
-var FR = {
-  15: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 15 jours : avertissement, support suspendu. Prochaine \xE9tape le ${v.prochaine} : mode lecture seule.${AIDE} Le logiciel reste pleinement utilisable, aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
-  30: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 30 jours : mode lecture seule. Prochaine \xE9tape le ${v.prochaine} : cr\xE9ation de documents bloqu\xE9e.${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
-  45: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 45 jours : cr\xE9ation de documents bloqu\xE9e. Prochaine \xE9tape le ${v.prochaine} : licence suspendue (export seul).${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
-  60: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 60 jours : licence suspendue (export seul). Prochaine \xE9tape le ${v.prochaine} : recouvrement (injonction de payer).${AIDE} Aucune donn\xE9e n'est supprim\xE9e. SANIX AFRICA.`,
-  90: (v) => `Bonjour ${v.nom}, votre facture ${v.numero} de ${v.reste} FCFA est impay\xE9e depuis 90 jours : recouvrement (injonction de payer). Contactez imm\xE9diatement notre Direction pour une derni\xE8re tentative amiable.${AIDE} SANIX AFRICA.`
-};
 var fail = (req, e) => e instanceof HttpError || e instanceof WaError || e instanceof GmailError ? json(req, { error: e.message }, e.status) : (console.error("crm-recouvrement", errMsg(e)), json(req, { error: "Erreur interne" }, 500));
 var clean = (v, n = 180) => String(v ?? "").trim().slice(0, n);
 var day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
@@ -669,31 +738,6 @@ async function payment(b, op) {
   if (error) throw new HttpError(409, error.message);
   return data;
 }
-async function sendStage(f, palier, op) {
-  if (!PALIERS.includes(palier)) throw new HttpError(400, "Palier inconnu.");
-  const joursRetard = Math.floor((Date.now() - Date.parse(f.date_echeance + "T00:00:00Z")) / 864e5);
-  if (joursRetard < palier || palier <= Number(f.dernier_palier || 0)) throw new HttpError(409, "Ce palier n'est pas encore d\xFB ou a d\xE9j\xE0 \xE9t\xE9 trait\xE9.");
-  if (!f.whatsapp_consent || !f.whatsapp_phone) throw new HttpError(409, "Consentement WhatsApp ou num\xE9ro manquant.");
-  const { data: client } = await db().from("crm_records").select("rid,data").eq("entity", "clients").eq("rid", f.client_rid).is("deleted_at", null).maybeSingle();
-  if (!client) throw new HttpError(404, "Fiche client introuvable.");
-  const { data: reservation, error: reserveError } = await db().rpc("crm_recouvrement_reserver_relance", { p_facture_id: f.id, p_palier: palier, p_modele: MODELES[palier], p_user_id: op?.user_id ?? null });
-  if (reserveError) throw new HttpError(409, reserveError.message);
-  const nom = clean(client.data?.nom || "Client", 100), reste = Number(f.montant_ttc) - Number(f.montant_regle);
-  const next = palier === 90 ? null : day(palier === 60 ? 30 : 15);
-  const vars = [nom, f.numero, String(reste), next || ""].filter(Boolean);
-  const preview = FR[palier]({ nom, numero: f.numero, reste: reste.toLocaleString("fr-FR"), prochaine: next || "imm\xE9diatement" });
-  let result;
-  try {
-    result = await sendTemplate(deps, { user_id: op?.user_id ?? null, nom: op?.nom || "SANIX Recouvrement" }, { client_rid: f.client_rid, to: f.whatsapp_phone, template: MODELES[palier], lang: "fr", params: vars, preview, consent: true });
-  } catch (e) {
-    await db().from("crm_recouvrement_relances").update({ statut: "echec", erreur: errMsg(e), contenu: preview }).eq("id", reservation);
-    throw e;
-  }
-  const { error } = await db().from("crm_recouvrement_relances").update({ contenu: preview, statut: "envoye", wa_message_id: result.wa_message_id, date_prochaine_etape: next, envoye_par: op?.user_id || null, sent_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", reservation);
-  if (error) throw new Error(error.message);
-  await db().from("crm_recouvrement_factures").update({ dernier_palier: palier, prochaine_relance_at: next ? (/* @__PURE__ */ new Date(next + "T09:00:00Z")).toISOString() : null, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", f.id);
-  return { ok: true, wa_message_id: result.wa_message_id, preview, next };
-}
 var BASE_OK = /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/;
 async function baseLien(b) {
   const { data: cfg } = await db().from("crm_recouvrement_config").select("lien_base").eq("id", 1).single();
@@ -713,7 +757,7 @@ async function dernierLien(fid) {
   const { data } = await db().from("crm_facture_liens").select("id,token,expire_at").eq("facture_id", fid).gt("expire_at", new Date(Date.now() + 7 * 864e5).toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
   return data;
 }
-var msgVars = (f, client, url) => ({ nom: clean(client?.data?.nom || "Client", 100), numero: f.numero, reste: Number(f.montant_ttc) - Number(f.montant_regle), echeance: String(f.date_echeance), lien: url });
+var msgVars = (f, client, url) => ({ nom: clean(client?.data?.nom || "Client", 100), numero: f.numero, reste: Number(f.montant_ttc) - Number(f.montant_regle), echeance: String(f.date_echeance), lien: url, logiciel: logicielDe(f.designation) });
 async function enregistrerContacts(b, op) {
   const { f } = await chargerFacture(clean(b.facture_id, 60));
   const email = clean(b.email, 254).toLowerCase(), phone = clean(b.phone, 30).replace(/[^\d]/g, "");
@@ -751,9 +795,11 @@ async function preparerFacture(b, op) {
   }
   const url = lienFacture(base, lien.token), v = msgVars(f, client, url);
   const em = messageEmail(v, Date.now(), await premierEnvoi(f.id));
-  return { lien_id: lien.id, url, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), contact: { email: contact.email, phone: contact.phone, consent: contact.whatsapp_consent }, email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
+  const retard = retardJours(f.date_echeance), dernier = Number(f.dernier_palier || 0);
+  const relances = PALIERS_RELANCE.map((p) => ({ palier: p, libelle: LIBELLE_RELANCE[p], envoyable: palierEnvoyable(p, retard, dernier), deja: p <= dernier, email: { subject: messageRelance(p, v, "email").subject, body: messageRelance(p, v, "email").body }, whatsapp: { texte: messageRelance(p, v, "whatsapp").body, modele: MODELES_RELANCE[p] } }));
+  return { lien_id: lien.id, url, relances, palier_du: palierDu(retard, dernier), dernier_palier: dernier, niveau: em.niveau, niveau_libelle: LIBELLE_NIVEAU[em.niveau], retard: retardJours(v.echeance), canaux: canauxDisponibles(contact), contact: { email: contact.email, phone: contact.phone, consent: contact.whatsapp_consent }, email: { to: contact.email, subject: em.subject, body: em.body }, whatsapp: { to: contact.phone, texte: texteWhatsapp(v), modele: MODELE_WA_FACTURE } };
 }
-async function composer(factureId, canal) {
+async function composer(factureId, canal, palier) {
   const { f, client, contact } = await chargerFacture(factureId);
   if (!["impayee", "partielle"].includes(f.statut)) throw new HttpError(409, "Cette facture n'est plus \xE0 r\xE9gler : rien \xE0 envoyer.");
   if (!canauxDisponibles(contact).includes(canal)) throw new HttpError(409, canal === "email" ? "Aucune adresse e-mail valide sur la fiche client." : "WhatsApp : num\xE9ro valide et consentement du client requis.");
@@ -762,10 +808,16 @@ async function composer(factureId, canal) {
   const base = await baseLien();
   if (!base) throw new HttpError(409, "Adresse publique du CRM inconnue.");
   const v = msgVars(f, client, lienFacture(base, lien.token)), dest = canal === "email" ? contact.email.trim() : normPhone(contact.phone);
-  const msg = canal === "email" ? (() => {
+  let msg;
+  if (palier) {
+    const retard = retardJours(f.date_echeance), dernier = Number(f.dernier_palier || 0);
+    if (!palierEnvoyable(palier, retard, dernier)) throw new HttpError(409, `La relance J+${palier} n'est pas envoyable : retard de ${retard} jour(s), dernier palier trait\xE9 J+${dernier}.`);
+    const r = messageRelance(palier, v, canal);
+    msg = canal === "email" ? { objet: r.subject, corps: r.body, params: null, modele: null, palier } : { objet: null, corps: r.body, params: r.vars, modele: MODELES_RELANCE[palier], palier };
+  } else msg = canal === "email" ? (() => {
     const m = messageEmail(v, Date.now(), true);
-    return { objet: m.subject, corps: m.body, params: null };
-  })() : { objet: null, corps: texteWhatsapp(v), params: varsWhatsapp(v) };
+    return { objet: m.subject, corps: m.body, params: null, modele: null, palier: null };
+  })() : { objet: null, corps: texteWhatsapp(v), params: varsWhatsapp(v), modele: MODELE_WA_FACTURE, palier: null };
   return { f, lien, dest, msg };
 }
 async function expedier(f, lienId, canal, dest, msg, mode, op) {
@@ -775,22 +827,55 @@ async function expedier(f, lienId, canal, dest, msg, mode, op) {
     else {
       const last = await deps.store.lastInboundAt(dest);
       if (op?.user_id && last && Date.now() - Date.parse(last) < FENETRE_MS) await sendText(deps, { user_id: op.user_id, nom: actor.nom }, { client_rid: f.client_rid, to: dest, text: msg.corps });
-      else await sendTemplate(deps, actor, { client_rid: f.client_rid, to: dest, template: MODELE_WA_FACTURE, lang: "fr", params: msg.params || [], preview: msg.corps, consent: true });
+      else await sendTemplate(deps, actor, { client_rid: f.client_rid, to: dest, template: msg.modele || MODELE_WA_FACTURE, lang: "fr", params: msg.params || [], preview: msg.corps, consent: true });
     }
   } catch (e) {
-    await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "echec", erreur: errMsg(e).slice(0, 300), envoye_par: op?.user_id ?? null });
+    await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "echec", erreur: errMsg(e).slice(0, 300), envoye_par: op?.user_id ?? null, palier: msg.palier });
     throw e;
   }
-  await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "envoye", envoye_par: op?.user_id ?? null });
+  await db().from("crm_facture_envois").insert({ facture_id: f.id, lien_id: lienId, canal, mode, destinataire: dest, statut: "envoye", envoye_par: op?.user_id ?? null, palier: msg.palier });
   return { ok: true, canal, destinataire: dest };
 }
-async function envoyerFacture(factureId, canal, mode, op) {
-  const c = await composer(factureId, canal);
-  return expedier(c.f, c.lien.id, canal, c.dest, c.msg, mode, op);
+var prochaine = (p) => p === 90 ? null : day(p === 60 ? 30 : 15);
+async function envoyerMessage(f, lienId, canal, dest, msg, mode, op) {
+  let rid = null;
+  if (msg.palier) {
+    const { data, error } = await db().rpc("crm_recouvrement_reserver_relance", { p_facture_id: f.id, p_palier: msg.palier, p_modele: msg.modele || MODELES_RELANCE[msg.palier], p_user_id: op?.user_id ?? null });
+    if (error) throw new HttpError(409, error.message);
+    rid = data;
+  }
+  try {
+    const r = await expedier(f, lienId, canal, dest, msg, mode, op);
+    if (rid) await terminerPalier(f, msg.palier, rid, canal, msg.corps, op);
+    return r;
+  } catch (e) {
+    if (rid) await db().from("crm_recouvrement_relances").update({ statut: "echec", erreur: errMsg(e).slice(0, 300), contenu: msg.corps }).eq("id", rid);
+    throw e;
+  }
 }
-async function mettreEnFile(factureId, canal) {
-  const c = await composer(factureId, canal);
-  const { error } = await db().from("crm_facture_file").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal, destinataire: c.dest, objet: c.msg.objet, corps: c.msg.corps, params: c.msg.params, reste: Number(c.f.montant_ttc) - Number(c.f.montant_regle) });
+async function terminerPalier(f, palier, rid, canal, corps, op) {
+  const next = prochaine(palier);
+  await db().from("crm_recouvrement_relances").update({ canal, contenu: corps, statut: "envoye", date_prochaine_etape: next, envoye_par: op?.user_id || null, sent_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", rid);
+  await db().from("crm_recouvrement_factures").update({ dernier_palier: palier, prochaine_relance_at: next ? (/* @__PURE__ */ new Date(next + "T09:00:00Z")).toISOString() : null, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", f.id);
+}
+async function envoyerFacture(factureId, canal, mode, op, palier) {
+  const c = await composer(factureId, canal, palier);
+  return envoyerMessage(c.f, c.lien.id, canal, c.dest, c.msg, mode, op);
+}
+async function consignerManuel(factureId, canal, palier, op) {
+  const c = await composer(factureId, canal, palier);
+  let rid = null;
+  if (c.msg.palier) {
+    const { data, error } = await db().rpc("crm_recouvrement_reserver_relance", { p_facture_id: c.f.id, p_palier: c.msg.palier, p_modele: c.msg.modele || MODELES_RELANCE[c.msg.palier], p_user_id: op.user_id });
+    if (error) throw new HttpError(409, error.message);
+    rid = data;
+  }
+  await db().from("crm_facture_envois").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal, mode: "manuel", destinataire: c.dest, statut: "envoye", envoye_par: op.user_id, palier: c.msg.palier });
+  if (rid) await terminerPalier(c.f, c.msg.palier, rid, "manuel", c.msg.corps, op);
+}
+async function mettreEnFile(factureId, canal, palier) {
+  const c = await composer(factureId, canal, palier);
+  const { error } = await db().from("crm_facture_file").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal, destinataire: c.dest, objet: c.msg.objet, corps: c.msg.corps, params: c.msg.params, reste: Number(c.f.montant_ttc) - Number(c.f.montant_regle), type_message: palier ? "relance" : "facture", palier: palier || null, modele: c.msg.modele });
   if (error && error.code !== "23505") throw new Error(error.message);
 }
 async function envoyerDeLaFile(id, op) {
@@ -799,18 +884,51 @@ async function envoyerDeLaFile(id, op) {
   if (q.statut !== "a_valider") throw new HttpError(409, "Ce message n'est plus en attente.");
   const { f } = await chargerFacture(q.facture_id);
   const maj = (patch) => db().from("crm_facture_file").update({ ...patch, decide_par: op.user_id, decide_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", id);
-  if (!["impayee", "partielle"].includes(f.statut) || Number(f.montant_ttc) - Number(f.montant_regle) !== Number(q.reste)) {
+  const perime = !["impayee", "partielle"].includes(f.statut) || Number(f.montant_ttc) - Number(f.montant_regle) !== Number(q.reste) || q.palier && !palierEnvoyable(q.palier, retardJours(f.date_echeance), Number(f.dernier_palier || 0));
+  if (perime) {
     await maj({ statut: "periime" });
-    throw new HttpError(409, "La facture a chang\xE9 depuis la pr\xE9paration du message (paiement ou statut) : message annul\xE9, un nouveau sera pr\xE9par\xE9.");
+    throw new HttpError(409, "La facture a chang\xE9 depuis la pr\xE9paration du message (paiement, statut ou relance d\xE9j\xE0 envoy\xE9e) : message annul\xE9, un nouveau sera pr\xE9par\xE9.");
   }
   try {
-    const r = await expedier(f, q.lien_id, q.canal, q.destinataire, { objet: q.objet, corps: q.corps, params: q.params }, "automatique", op);
+    const r = await envoyerMessage(f, q.lien_id, q.canal, q.destinataire, { objet: q.objet, corps: q.corps, params: q.params, modele: q.modele, palier: q.palier }, "automatique", op);
     await maj({ statut: "envoye", erreur: null });
     return r;
   } catch (e) {
     await db().from("crm_facture_file").update({ erreur: errMsg(e).slice(0, 300) }).eq("id", id);
     throw e;
   }
+}
+async function relancesAuto(canalCfg, validation) {
+  let envoyees = 0, ignorees = 0, erreurs = 0, preparees = 0;
+  for (const f of await listFactures()) {
+    if (!["impayee", "partielle"].includes(f.statut) || Number(f.montant_regle) >= Number(f.montant_ttc)) continue;
+    const palier = palierDu(retardJours(f.date_echeance), Number(f.dernier_palier || 0));
+    if (!palier) continue;
+    try {
+      const { count } = await db().from("crm_facture_file").select("id", { count: "exact", head: true }).eq("facture_id", f.id).eq("palier", palier).in("statut", ["a_valider", "rejete", "envoye"]);
+      if ((count ?? 0) > 0) {
+        ignorees++;
+        continue;
+      }
+      const { contact } = await chargerFacture(f.id);
+      const canal = canalAuto(canalCfg, contact);
+      if (!canal) {
+        ignorees++;
+        continue;
+      }
+      if (validation) {
+        await mettreEnFile(f.id, canal, palier);
+        preparees++;
+      } else {
+        await envoyerFacture(f.id, canal, "automatique", null, palier);
+        envoyees++;
+      }
+    } catch (e) {
+      erreurs++;
+      console.error("relance auto", f.id, errMsg(e));
+    }
+  }
+  return { envoyees, ignorees, erreurs, preparees };
 }
 async function envoiAutoFactures(canalCfg, validation) {
   let envoyees = 0, ignorees = 0, erreurs = 0, preparees = 0;
@@ -856,22 +974,9 @@ Deno.serve(async (req) => {
       if (h < debut || h >= debut + 8) return json(req, { ok: true, statut: "hors_horaire", sent: 0, skipped: 0, errors: 0 });
       const auto = cfg?.facture_auto === true ? await envoiAutoFactures(cfg.facture_canal || "email", cfg.facture_validation !== false) : { factures_a_valider: 0, factures_envoyees: 0, factures_ignorees: 0, factures_erreurs: 0 };
       if (!cfg?.actif || cfg.mode_envoi !== "automatique") return json(req, { ok: true, statut: "pause", sent: 0, skipped: 0, errors: 0, ...auto });
-      const rows = await listFactures();
-      let sent = 0, skipped = 0, errors = 0;
-      for (const f of rows) {
-        if (!["impayee", "partielle"].includes(f.statut) || f.montant_regle >= f.montant_ttc) continue;
-        const days = Math.floor((Date.now() - Date.parse(f.date_echeance + "T00:00:00Z")) / 864e5);
-        const palier = [...PALIERS].reverse().find((p) => days >= p && p > Number(f.dernier_palier || 0));
-        if (!palier) continue;
-        try {
-          await sendStage(f, palier, null);
-          sent++;
-        } catch (e) {
-          errors++;
-          console.error("relance facture", f.id, errMsg(e));
-        }
-      }
-      return json(req, { ok: true, sent, skipped, errors, ...auto });
+      const rel = await relancesAuto(cfg.facture_canal || "email", cfg.facture_validation !== false);
+      const sent = rel.envoyees, skipped = rel.ignorees, errors = rel.erreurs;
+      return json(req, { ok: true, sent, skipped, errors, relances_a_valider: rel.preparees, ...auto });
     }
     const op = await requireOperator(req);
     if (!["direction", "admin"].includes(op.role)) throw new HttpError(403, "Acc\xE8s au recouvrement r\xE9serv\xE9 \xE0 la Direction et \xE0 l administration.");
@@ -905,7 +1010,7 @@ Deno.serve(async (req) => {
         x.a_lien = avecLien.has(x.id);
         x.dernier_envoi = dernier.get(x.id) ?? null;
       }
-      const { data: file } = await db().from("crm_facture_file").select("id,facture_id,canal,destinataire,objet,corps,reste,erreur,created_at").eq("statut", "a_valider").order("created_at", { ascending: true }).limit(100);
+      const { data: file } = await db().from("crm_facture_file").select("id,facture_id,canal,destinataire,objet,corps,reste,erreur,created_at,type_message,palier").eq("statut", "a_valider").order("created_at", { ascending: true }).limit(100);
       const { data: rows, error } = await db().from("crm_records").select("rid,data").eq("entity", "clients").is("deleted_at", null).order("updated_at", { ascending: false }).limit(1500);
       if (error) throw new Error(error.message);
       const clients = (rows ?? []).map((x) => ({ rid: x.rid, nom: String(x.data?.nom || ""), phone: String(x.data?.phone || ""), email: String(x.data?.email || "") })).filter((x) => x.nom);
@@ -914,8 +1019,7 @@ Deno.serve(async (req) => {
     if (action === "contact_save") return json(req, await enregistrerContacts(b, op));
     if (action === "invoice_manual_log") {
       if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
-      const c = await composer(clean(b.facture_id, 60), b.canal);
-      await db().from("crm_facture_envois").insert({ facture_id: c.f.id, lien_id: c.lien.id, canal: b.canal, mode: "manuel", destinataire: c.dest, statut: "envoye", envoye_par: op.user_id });
+      await consignerManuel(clean(b.facture_id, 60), b.canal, Number(b.palier) || null, op);
       return json(req, { ok: true });
     }
     if (action === "queue_send") return json(req, await envoyerDeLaFile(clean(b.id, 60), op));
@@ -927,16 +1031,11 @@ Deno.serve(async (req) => {
     if (action === "invoice_prepare") return json(req, await preparerFacture(b, op));
     if (action === "invoice_send") {
       if (!["email", "whatsapp"].includes(String(b.canal))) throw new HttpError(400, "Canal inconnu.");
-      return json(req, await envoyerFacture(clean(b.facture_id, 60), b.canal, "manuel", op));
+      return json(req, await envoyerFacture(clean(b.facture_id, 60), b.canal, "manuel", op, Number(b.palier) || null));
     }
     if (action === "create") return json(req, { facture: await createFacture(b, op) });
     if (action === "payment") return json(req, { facture: await payment(b, op) });
-    if (action === "send_stage") {
-      const { data: f, error } = await db().from("crm_recouvrement_factures").select("*").eq("id", clean(b.facture_id, 60)).maybeSingle();
-      if (error || !f) throw new HttpError(404, "Facture introuvable.");
-      if (!["impayee", "partielle"].includes(f.statut)) throw new HttpError(409, "Cette facture ne n\xE9cessite plus de relance.");
-      return json(req, await sendStage(f, Number(b.palier), op));
-    }
+    if (action === "send_stage") return json(req, await envoyerFacture(clean(b.facture_id, 60), "whatsapp", "manuel", op, Number(b.palier)));
     throw new HttpError(400, "Action inconnue.");
   } catch (e) {
     return fail(req, e);

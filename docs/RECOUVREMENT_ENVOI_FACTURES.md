@@ -16,6 +16,21 @@ Fenêtre « 📤 Envoyer la facture » : **1 · Canal** (WhatsApp / Email) · **
 ## Automatique avec validation (par défaut)
 En mode automatique, le CRM **prépare** le message exact de chaque facture impayée et le place dans « ✉️ Messages à valider » : la Direction le lit, puis **⚡ Envoyer ce message** (texte envoyé tel que lu, jamais recomposé) ou **Rejeter** (jamais re-préparé). Un message devient « périmé » si la facture change entre-temps (paiement). Décocher la validation = envoi direct sans relecture (confirmation demandée).
 
+## Relances de recouvrement adaptées au retard (e-mail ou WhatsApp)
+Fenêtre d'envoi → étape 3 : **📄 Envoyer la facture** ou **🔔 Relance de recouvrement**. Le CRM propose le palier dû selon le retard (rien avant J+15 ; le plus élevé atteint, jamais deux fois le même) ; un palier plus ancien reste choisissable, un palier non atteint est grisé. Textes de la Direction, identiques par e-mail et WhatsApp (passage important en gras), plus un lien vers la facture et la procédure :
+
+| Palier | Annonce | Signature |
+|---|---|---|
+| J+15 | dans 15 jours : mode lecture seule | Service Comptabilité |
+| J+30 | dans 15 jours : création de documents bloquée | Service Recouvrement |
+| J+45 | dans 15 jours : licence suspendue (export seul) | Service Recouvrement |
+| J+60 | dans 30 jours : transmission au contentieux, injonction de payer | Direction Générale |
+| J+90 | dernier avis : dossier susceptible d'être transmis au contentieux | Direction Générale |
+
+Le nom du logiciel est lu dans la désignation de la facture (« Client — Logiciel (commande …) »). L'émetteur affiché est **SANIX AFRICA** (constante `EMETTEUR_RELANCE`). Chaque relance envoyée met à jour l'historique et le dernier palier traité. En automatique : même moteur (relances du recouvrement), canal configuré, **avec validation** par défaut (message dans « Messages à valider »).
+
+Modèles WhatsApp Meta à faire approuver (Utility, fr) : `sanix_recouvrement_j15` {{1}} nom {{2}} n° facture {{3}} montant {{4}} lien · `_j30` {{1}} nom {{2}} n° {{3}} lien · `_j45` {{1}} nom {{2}} lien · `_j60` {{1}} nom {{2}} n° {{3}} lien · `_j90` {{1}} nom {{2}} n° {{3}} montant {{4}} lien. Corps = texte du palier (voir `_shared/facture_envoi.ts`).
+
 ## Manuel
 Aperçu du message → choix du canal → « Envoyer maintenant ». Canal grisé si contact absent. WhatsApp : numéro valide **et** consentement enregistré.
 
