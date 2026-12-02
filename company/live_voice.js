@@ -369,6 +369,7 @@ export function initJarvis(A, stage) {
     try { const r = await A.sb.rpc("ai_jarvis_memoire"); memCache = r.error ? [] : (r.data ?? []); } catch { memCache = []; }
     return memCache;
   }
+  const SESSION = (() => { try { let v = sessionStorage.getItem("jv-session"); if (!v) { v = (crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(16).slice(2)).slice(0, 36); sessionStorage.setItem("jv-session", v); } return v; } catch { return String(Date.now()); } })();
   async function askLLM(raw) {
     if (Date.now() < llmDown || !A.sb?.functions?.invoke) return null;
     setOrb("think"); setSt("Jarvis réfléchit…");
@@ -377,8 +378,8 @@ export function initJarvis(A, stage) {
       // Mémoire du président et constitution : chargées et injectées côté serveur (ai-jarvis), jamais envoyées par le navigateur.
       try { ctx.crm = await crmContext(raw); } catch { /* CRM indisponible : Jarvis répond avec le reste du contexte */ }
       try { const r = await A.sb.rpc("ai_envoi_etat"); if (r?.data && !r.error) { const e = r.data; ctx.kpi.envoi_planifie = { fenetre_ouverte: e.fenetre_ouverte, prochain_creneau: e.prochain_creneau ? new Date(e.prochain_creneau).toLocaleString("fr-FR", { timeZone: "Africa/Abidjan", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null, horaires: `${e.debut}-${e.fin}`, wa_aujourdhui: `${e.wa_envoyes_aujourdhui}/${e.plafond_wa_jour}`, en_file: e.en_file, a_valider: e.a_valider }; } } catch { /* planification non installée */ }
-      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);
-      const call = A.sb.functions.invoke("ai-jarvis", { body: { message: raw, history: hist.slice(-8), context: ctx }, signal: ctl.signal });
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 25000);   // session_id : identifie cette ouverture de la Salle (le fil, lui, est conservé côté serveur)
+      const call = A.sb.functions.invoke("ai-jarvis", { body: { message: raw, history: hist.slice(-8), context: ctx, session_id: SESSION }, signal: ctl.signal });
       let out; try { out = await Promise.race([call, new Promise((_, rej) => ctl.signal.addEventListener("abort", () => rej(new Error("délai dépassé"))))]); } finally { clearTimeout(timer); }
       const { data, error } = out;
       if (error || !data?.reply) throw new Error(error ? await explain(error) : "réponse vide");
@@ -423,7 +424,9 @@ export function initJarvis(A, stage) {
     else if (p.kind === "report_now") o.rapport = p.type;
     else if (p.kind === "oubli") o.id = p.id;
     return o; };
-  const journal = (p, ok, extra) => { try { Promise.resolve(A.sb.rpc("ai_jarvis_journal", { p_action: "jarvis_execution", p_payload: { ...journalDetail(p), ...(extra || {}) }, p_ok: !!ok })).catch(() => {}); } catch { /* journal indisponible */ } };
+  // Résultat d'une action exécutée : consigné dans le fil (type « action ») pour que Jarvis retrouve ses engagements et leur issue.
+  const actionLine = (p, ok, extra) => { const d = journalDetail(p), parts = [d.kind, d.type, d.rids?.length ? `${d.rids.length} fiche(s)` : "", d.champs?.length ? `champs ${d.champs.join("/")}` : "", d.titre ? `« ${d.titre} »` : "", d.texte ? `« ${d.texte} »` : "", d.rapport || "", d.id ? `souvenir ${d.id}` : "", d.mode ? `mode ${d.mode}` : "", extra?.erreur ? `erreur : ${extra.erreur}` : ""].filter(Boolean); return `[Action ${ok ? "exécutée" : "en échec"}] ` + parts.join(" · "); };
+  const journal = (p, ok, extra) => { try { Promise.resolve(A.sb.rpc("ai_jarvis_fil_ajouter", { p_role: "assistant", p_contenu: actionLine(p, ok, extra), p_type: "action", p_session: SESSION })).catch(() => {}); } catch { /* fil indisponible */ } try { Promise.resolve(A.sb.rpc("ai_jarvis_journal", { p_action: "jarvis_execution", p_payload: { ...journalDetail(p), ...(extra || {}) }, p_ok: !!ok })).catch(() => {}); } catch { /* journal indisponible */ } };
   // Message d'erreur réel d'une Edge Function (supabase-js ne donne que « non-2xx » : la raison est dans le corps de la réponse)
   async function explain(error) {
     try { const c = error?.context; if (c) { const j = typeof c.json === "function" ? await c.json() : null; if (j?.error) return String(j.error); } } catch { /* corps illisible */ }
@@ -454,11 +457,16 @@ export function initJarvis(A, stage) {
       try { const r = await A.sb.from("ai_executive_messages").select("id,auteur,contenu,created_at").eq("auteur", "directeur").order("created_at", { ascending: false }).limit(4); const rows = (r.data ?? []).filter((m) => Date.parse(m.created_at) >= since && !seen.has(m.id)).reverse();
         for (const m of rows) { seen.add(m.id); say(clip(clean(m.contenu), 900), "dg"); } } catch { /* nouvel essai au prochain cycle */ } }, 4000); }
 
-  async function handle(raw) {
+  async function handle(raw, offline) {
     let t = norm(raw).replace(/^(ok |hey |dis |salut |bonjour )?(jarvis|jarvi|jarvice|jarviss|jarvys|gervais|gervaise|charvis|djarvis|sanix|assistant)( |$)/, "").trim(); if (!t) { say("À vos ordres."); return "À vos ordres."; }
-    addLine("me", raw); const reply = (s) => { say(s); return s; };
-    if (/(prioris|priorite|priorites|classe|classement|compare|comparaison).*(relance|prospect|pipeline)|quels? prospects? relancer|prospects? a relancer|relances? en retard|qui relancer/.test(t)) return reply(followupPriorities());
-    if (/(explique|analyse|etat|situation|bilan|resume).*(relation|lien|selection)|relation.*(selection|actuelle)/.test(t)) return reply(relationExplanation());
+    if (!offline) addLine("me", raw);
+    // Fil de la conversation : les réponses locales sont consignées côté serveur (les tours du modèle le sont par ai-jarvis) pour que Jarvis garde le fil.
+    // les commandes d'interface (« zoom avant ») ne polluent pas le fil : seuls les échanges de fond sont consignés
+    const off = !!offline || Date.now() < llmDown || !A.sb?.functions?.invoke;   // les réponses locales ne passent devant le modèle que s'il est indisponible
+    const reply = (s) => { say(s); if (String(s).length >= 40 || raw.length >= 25) try { Promise.resolve(A.sb.rpc("ai_jarvis_fil_ajouter", { p_role: "user", p_contenu: raw, p_session: SESSION })).then(() => A.sb.rpc("ai_jarvis_fil_ajouter", { p_role: "assistant", p_contenu: String(s), p_session: SESSION })).catch(() => {}); } catch { /* fil indisponible */ } return s; };
+    if (/^(nouvelle conversation|nouveau sujet|reinitialise (la |notre )?(conversation|discussion)|efface (la |notre )?(conversation|discussion)|oublie (la |notre )?(conversation|discussion)|ferme (la |notre )?(conversation|discussion))\b/.test(t)) { try { await A.sb.rpc("ai_jarvis_fil_nouvelle"); } catch { /* fil indisponible */ } hist = []; say("Nouvelle conversation. Rien n'est effacé : l'historique reste consultable et ma mémoire permanente est conservée."); return "ok"; }
+    if (off && /(prioris|priorite|priorites|classe|classement|compare|comparaison).*(relance|prospect|pipeline)|quels? prospects? relancer|prospects? a relancer|relances? en retard|qui relancer/.test(t)) return reply(followupPriorities());
+    if (off && /(explique|analyse|etat|situation|bilan|resume).*(relation|lien|selection)|relation.*(selection|actuelle)/.test(t)) return reply(relationExplanation());
     if (touchPending()) say("La demande en attente a expiré : redemandez-la si besoin.");
     if (pending) {
       const yes = /^(oui|ok|confirme|vas y|transmets|envoie|d accord|affirmatif|lance)\b/.test(t), no = /^(non|annule|laisse tomber|stop|negatif)\b/.test(t), strong = /\bje confirme\b/.test(t);
@@ -472,7 +480,7 @@ export function initJarvis(A, stage) {
       else if (no) { pending = null; return reply("D'accord, j'annule."); }
       else pending = null;
     }
-    if (/\b(objectifs?)\b/.test(t) && /(ou en|etat|point|avancement|situation|suivi|retard|atteint|bilan|sommes nous|en est)/.test(t) && !/(cree|creer|ajoute|supprime|abandonne)/.test(t)) {
+    if (off && /\b(objectifs?)\b/.test(t) && /(ou en|etat|point|avancement|situation|suivi|retard|atteint|bilan|sommes nous|en est)/.test(t) && !/(cree|creer|ajoute|supprime|abandonne)/.test(t)) {
       try {
         const r = await A.sb.rpc("ai_goals_etat"); if (r.error) throw new Error(r.error.message); const g = (r.data ?? []).filter((x) => x.statut === "actif");
         if (!g.length) return reply("Aucun objectif actif. Créez-en dans l'onglet Objectifs.");
@@ -480,7 +488,7 @@ export function initJarvis(A, stage) {
         return reply(`${plural(g.length, "objectif actif", "objectifs actifs")}${bad.length ? `, dont ${bad.length} à risque` : ", tous en bonne voie"}. ` + g.slice(0, 4).map((x) => `${clip(x.titre, 50)} : ${x.fait} sur ${x.cible}, ${lab[x.etat] ?? x.etat}`).join(" ; ") + ".");
       } catch (e) { return reply("Je n'ai pas pu consulter les objectifs : " + clip(e.message, 120)); }
     }
-    if (/\b(que sais tu|qu'? ?est ce que tu sais|as tu des preuves) (sur|de|du|des|d'|a propos de|au sujet de|pour)\b/.test(t) && !/\b(sur|de|a propos de|au sujet de) (moi|toi)\b/.test(t)) {
+    if (off && /\b(que sais tu|qu'? ?est ce que tu sais|as tu des preuves) (sur|de|du|des|d'|a propos de|au sujet de|pour)\b/.test(t) && !/\b(sur|de|a propos de|au sujet de) (moi|toi)\b/.test(t)) {
       const topic = raw.replace(/^[\s\S]*?(?:que sais[- ]tu|qu['’ ]?est[- ]ce que tu sais|as[- ]tu des preuves)\s+(?:sur|de la|de l['’]|du|des|de|d['’]|à propos de|a propos de|au sujet de|pour)\s*/i, "").replace(/[?.!\s]+$/, "").trim();
       if (topic.length < 3) return reply("Sur quel sujet ?");
       try {
@@ -490,7 +498,7 @@ export function initJarvis(A, stage) {
         return reply((ok.length ? `Ce que je sais avec validation : ` + ok.slice(0, 2).map(lab).join(" ; ") + ". " : "Rien de validé par vous sur ce sujet. ") + (non.length ? `${plural(non.length, "élément non vérifié", "éléments non vérifiés")} existe${non.length > 1 ? "nt" : ""} : à confirmer avant de s'y fier.` : ""));
       } catch (e) { return reply("Je n'ai pas pu consulter ma mémoire : " + clip(e.message, 120)); }
     }
-    if (/(qu'? ?as tu appris|appris aujourd|sais tu faire de nouveau|nouvelles? competences? (acquises?|maitrisees?)|que dois tu (encore )?apprendre|ce que tu dois (encore )?apprendre|tes lacunes|que te manque t il)/.test(t)) {
+    if (off && /(qu'? ?as tu appris|appris aujourd|sais tu faire de nouveau|nouvelles? competences? (acquises?|maitrisees?)|que dois tu (encore )?apprendre|ce que tu dois (encore )?apprendre|tes lacunes|que te manque t il)/.test(t)) {
       try {
         const r = await A.sb.rpc("ai_memoire_metacognition"); if (r.error) throw new Error(r.error.message); const m = r.data ?? {}, j = m.aujourdhui ?? {}, ap = m.a_apprendre ?? {};
         if (/dois tu (encore )?apprendre|lacunes|te manque/.test(t)) {
@@ -516,7 +524,7 @@ export function initJarvis(A, stage) {
         setPending({ kind: "oubli", id: r.data.id, contenu: r.data.contenu }); return reply(`Je dois oublier : « ${clip(r.data.contenu, 140)} » ? Dites oui pour confirmer, non pour annuler.`); }
       catch (e) { return reply("Je n'ai pas pu l'oublier : " + clip(e.message, 120)); }
     }
-    if (/(que sais tu|qu'? ?est ce que tu (sais|retiens)|de quoi te souviens tu|(ta|ma|tes) (memoire|souvenirs))/.test(t) && !/prospect|client|fiche/.test(t)) {
+    if (off && /(que sais tu|qu'? ?est ce que tu (sais|retiens)|de quoi te souviens tu|(ta|ma|tes) (memoire|souvenirs))/.test(t) && !/prospect|client|fiche/.test(t)) {
       const rows = await jarvisMemory(true);
       return reply(rows.length ? `Je retiens ${plural(rows.length, "élément", "éléments")} : ` + rows.slice(0, 5).map((x) => clip(x.contenu, 90)).join(" ; ") + (rows.length > 5 ? ". La suite est dans l'onglet Mémoire." : ".") : "Je n'ai encore rien en mémoire. Dites « Jarvis, retiens que… ».");
     }
@@ -533,8 +541,9 @@ export function initJarvis(A, stage) {
     if ((m = /^(?:montre|focus|zoom sur|va sur|affiche|approche toi de|selectionne)(?: moi)?(?: l agent| le| la| les)? (.+)/.exec(t))) { const a = findAgent(m[1]); if (a && view()?.focus(a.id)) return reply(`Voici ${a.nom}. ${agentReply(a)}`); if (!a) return reply("Je ne trouve pas cet agent."); }
     if (/mode (autonome|plein pouvoir|pleine capacite|plein regime)|(passe|mets|active).*(autonome)/.test(t)) { setPending({ kind: "auto_on" }); return reply("Le mode autonome supervise en continu pendant 8 heures au plus ; les consignes, missions et actions sensibles restent soumises à votre confirmation. Dites « je confirme » pour l'activer."); }
     if (/mode (prudent|manuel|confirmation)|(desactive|quitte).*(autonome)/.test(t)) { setAuto(false); return reply("Mode prudent. Je vous demanderai confirmation avant chaque action."); }
-    if (/(mail|courrier|reponse|repondu|boite)/.test(t) && /(prospect|client|e mail|mail|courrier|boite|reponses?|repondu|brouillon|valid)/.test(t) && !/(envoie|envoi|ecris|redige|supprime)/.test(t)) { try { return reply(await mailsReply(t)); } catch { return reply("Je n'arrive pas à lire les réponses e-mail pour le moment."); } }
-    { const L = await askLLM(raw); if (L) return L; }   // conversation : Jarvis comprend la demande en langage naturel ; sans serveur, repli sur les réponses locales ci-dessous
+    if (off && /(mail|courrier|reponse|repondu|boite)/.test(t) && /(prospect|client|e mail|mail|courrier|boite|reponses?|repondu|brouillon|valid)/.test(t) && !/(envoie|envoi|ecris|redige|supprime)/.test(t)) { try { return reply(await mailsReply(t)); } catch { return reply("Je n'arrive pas à lire les réponses e-mail pour le moment."); } }
+    { const L = await askLLM(raw); if (L) return L; }
+    if (!offline && Date.now() < llmDown) return handle(raw, true);   // modèle indisponible à l'instant : repli sur les réponses locales   // conversation : Jarvis comprend la demande en langage naturel ; sans serveur, repli sur les réponses locales ci-dessous
     if (/(prospect|crm|clients?\b|fiches? (client|prospect))/.test(t)) { try { return reply(await crmLocalReply(t)); } catch { /* CRM indisponible */ } }
     if (/quelle heure|il est quelle heure/.test(t)) return reply("Il est " + new Intl.DateTimeFormat("fr-FR", { timeZone: "Africa/Abidjan", hour: "2-digit", minute: "2-digit" }).format(new Date()).replace(":", " heures ") + " à Abidjan.");
     if (/^(aide|que sais tu|tu sais faire quoi|commandes|que peux tu)/.test(t)) return reply(HELP);

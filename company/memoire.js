@@ -3,11 +3,12 @@ import { $, esc, html, toast, ago } from "./ui.js";
 import { q, S } from "./state.js";
 
 const CAT = { preference: "Préférence", decision: "Décision", consigne: "Consigne", fait: "Fait" };
-let rows = [], arch = [], centre = null, comp = [], liste = [], flt = { agent: "", statut: "" };
+let rows = [], arch = [], diag = null, centre = null, comp = [], liste = [], flt = { agent: "", statut: "" };
 
 async function load() {
   rows = (await q(S.sb.rpc("ai_jarvis_memoire"))) ?? [];
   arch = (await q(S.sb.rpc("ai_jarvis_archives")).catch(() => [])) ?? [];
+  diag = await q(S.sb.rpc("ai_memoire_diagnostic")).catch(() => null);
   centre = await q(S.sb.rpc("ai_memoire_centre")).catch(() => null);
   const a = { p_n: 60 }; if (flt.agent === "partage") a.p_partage = true; else if (flt.agent) a.p_agent = flt.agent; if (flt.statut) a.p_statut = flt.statut;
   comp = centre ? ((await q(S.sb.rpc("ai_competences_mesurees")).catch(() => [])) ?? []) : [];
@@ -25,7 +26,11 @@ function draw(main) {
       <div id="mc-list">${liste.length ? liste.map((r) => html`<div class="row" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line,#2a3140)" data-id="${r.id}"><span class="pill">${r.agent_nom}</span><span style="flex:1">${r.contenu}${r.source ? html` <span class="small muted">· ${r.source}</span>` : ""}</span>
         <span class="pill" title="Indice indicatif de fiabilité (preuve + validation + fraîcheur), pas une probabilité de vérité">${r.fiabilite ?? 0}/100</span>${r.niveau_preuve ? html`<span class="pill" title="Niveau de preuve : 1 officiel … 6 forum">preuve ${r.niveau_preuve}</span>` : ""}<span class="small muted">${r.a_revalider ? "↻ à revalider" : r.statut === "valide" ? "✔ validé" : r.experience ? "mission" : "à vérifier"} · ${ago(r.created_at)}</span>
         ${r.statut === "valide" && !r.a_revalider ? "" : html`<select class="mc-niv" title="Niveau de preuve" style="width:auto"><option value="">preuve ?</option>${[[1, "1 officiel"], [2, "2 éditeur"], [3, "3 étude"], [4, "4 média"], [5, "5 témoignage"], [6, "6 forum"]].map(([v, l]) => html`<option value="${v}" ${r.niveau_preuve === v ? "selected" : ""}>${l}</option>`)}</select><button class="btn sm ok" type="button" data-mc="ok" title="${r.a_revalider ? "Revalider" : "Valider"}">${r.a_revalider ? "↻" : "✔"}</button>`}<button class="btn sm bad" type="button" data-mc="ko" title="Invalider (archivé)">✕</button></div>`) : html`<p class="muted small">Aucun souvenir pour ce filtre.</p>`}</div></div>` : "";
-  main.innerHTML = html`<section class="panel">${centreHtml}<h2 style="margin-top:18px">🧠 Mémoire de Jarvis</h2>
+  const D = diag, ms = (v) => (v == null ? "—" : v + " ms");
+  const diagHtml = D ? html`<h2 style="margin-top:18px">🔎 Continuité de mémoire — diagnostic</h2><p class="sub">Ce que Jarvis a réellement conservé et retrouvé (24 h). Aucun contenu de message n'est affiché ici.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${kpi("Messages conservés", D.fil?.messages ?? 0)}${kpi("Conversations", D.fil?.conversations ?? 0)}${kpi("Réponses du modèle", D.generation_24h?.modele ?? 0)}${kpi("Réponses locales", D.generation_24h?.locales ?? 0)}${kpi("Récupérations", D.recuperation_24h?.appels ?? 0)}${kpi("Sans résultat", D.recuperation_24h?.sans_resultat ?? 0)}${kpi("Échecs", D.recuperation_24h?.echecs ?? 0)}${kpi("Temps moyen", ms(D.recuperation_24h?.ms_moyen))}</div>
+    <p class="small muted" style="margin-top:6px">Souvenirs de Jarvis actifs : ${D.jarvis_memoire?.actifs ?? 0} (appris seul : ${D.jarvis_memoire?.appris_seul ?? 0}) · mémoire des agents : ${D.agents_memoire?.souvenirs ?? 0} (validés ${D.agents_memoire?.valides ?? 0}, partagés ${D.agents_memoire?.partages ?? 0}, appris du web ${D.agents_memoire?.appris_du_web ?? 0}) · consultations « équipe » 24 h : ${D.agents_memoire?.consultations_equipe_24h ?? 0} · dialogue DG 30 j : ${D.dialogue_dg?.messages_30j ?? 0} (WhatsApp ${D.dialogue_dg?.whatsapp_30j ?? 0}) · dernier message : ${D.fil?.dernier ? ago(D.fil.dernier) : "—"}.</p>` : "";
+  main.innerHTML = html`<section class="panel">${centreHtml}${diagHtml}<h2 style="margin-top:18px">🧠 Mémoire de Jarvis</h2>
     <p class="sub">Ce que Jarvis retient de vous (préférences, décisions, consignes). Dites « Jarvis, retiens que… » ou ajoutez ici. Jamais de mot de passe ni de clé : ils sont refusés.</p>
     <form id="mem-form" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end"><label class="f" style="flex:1;min-width:220px">Nouveau souvenir<input id="mem-txt" maxlength="500" required placeholder="Ex. : je préfère les relances le matin"></label>
       <label class="f">Type<select id="mem-cat">${Object.entries(CAT).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label><button class="btn pri" type="submit">Mémoriser</button></form>

@@ -5,7 +5,7 @@ export type ToolKind = "base" | "management" | "collab" | "web" | "crm" | "dg" |
 export type ToolMeta = { name: string; kind: ToolKind; desc: string; maxNiveau: number };
 
 /** Toujours disponibles, jamais stockés dans ai_agents.outils. */
-export const BASE_TOOLS = ["terminer_mission", "signaler_difficulte", "memoriser", "rappeler", "consulter_taches", "demander_validation"];
+export const BASE_TOOLS = ["terminer_mission", "signaler_difficulte", "memoriser", "rappeler", "rappeler_equipe", "consulter_taches", "demander_validation"];
 
 const META: ToolMeta[] = [
   { name: "creer_agent", kind: "management", maxNiveau: 3, desc: "Créer un collaborateur subordonné avec son cahier des charges" },
