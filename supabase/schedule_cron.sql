@@ -68,3 +68,14 @@ select cron.schedule('ai-memoire-autopilote', '30 2 * * *', 'select public.ai_me
 
 select jobname as "tâche planifiée", schedule as "cadence", active as "active"
   from cron.job where jobname like 'ai-%' or jobname like 'crm-%' order by jobname;
+select cron.schedule('ai-missions-gardien', '*/10 * * * *', 'select public.ai_missions_gardien()');
+
+-- Relance automatique des e-mails sans réponse : toutes les 30 minutes (la fonction applique elle-même la fenêtre 9 h–17 h jours ouvrés, le plafond et l'interrupteur).
+-- Arrêter : select cron.unschedule('crm-relance-auto');  ou bouton « Mettre en pause » (Commercial → Relances).
+select cron.schedule('crm-relance-auto', '*/30 * * * *', $$
+  select net.http_post(
+    url := 'https://izgpvhwhbrgeagjfhfli.supabase.co/functions/v1/crm-gmail',
+    body := '{"action":"relance_auto"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'ai_cron_secret')),
+    timeout_milliseconds := 55000)
+$$);

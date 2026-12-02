@@ -2,6 +2,7 @@
 //  GET  (retour de Google après « Connecter Gmail »)       : authentifié par le paramètre `state` signé — déployer avec --no-verify-jwt
 //  POST status | connect_url | send | disconnect | verifier_adresses          : JWT opérateur (connect_url et disconnect : direction / admin)
 //  POST sync                                               : JWT opérateur OU x-cron-secret (planificateur, toutes les 15 minutes)
+//  POST relance_auto                                       : x-cron-secret uniquement (planificateur, toutes les 30 minutes) : relance automatique des e-mails sans réponse
 // Secrets Edge requis : GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET. Facultatifs : APP_URL (adresse du CRM) et GMAIL_TOKEN_KEY (32 octets en base64) ;
 // sans GMAIL_TOKEN_KEY, la clé de chiffrement du jeton Gmail est dérivée (SHA-256) du secret serveur SUPABASE_SERVICE_ROLE_KEY : rien à saisir.
 // Si ce secret serveur change, le jeton stocké devient illisible : il suffit de reconnecter Gmail.
@@ -9,6 +10,7 @@ import { cors, cronSecret, db, errMsg, HttpError, json, requireOperator, safeEqu
 import { connectUrl, disconnect, GmailError, handleCallback, sendMail, syncReplies, verifierAdressesEnLot, type Deps } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
 import { agendaAutorise } from "../_shared/agenda.ts";
+import { relanceAuto, type CfgRelance, type Candidat } from "../_shared/relance_auto.ts";
 
 const deps: Deps = await gmailDeps();
 
@@ -36,6 +38,16 @@ Deno.serve(async (req) => {
     if (action === "sync" && req.headers.get("x-cron-secret")) {
       if (!safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret())) throw new HttpError(401, "Non autorisé");
       return json(req, { ok: true, ...(await syncReplies(deps)) });
+    }
+
+    if (action === "relance_auto") {
+      if (!safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret())) throw new HttpError(401, "Non autorisé");
+      need("GOOGLE_CLIENT_ID"); need("GOOGLE_CLIENT_SECRET");
+      const bilan = await relanceAuto(deps, {
+        config: async () => { const { data, error } = await db().rpc("crm_relance_auto_cfg"); if (error) throw new Error(error.message); return data as CfgRelance | null; },
+        candidats: async (n) => { const { data, error } = await db().rpc("crm_relance_auto_candidats", { p_n: n }); if (error) throw new Error(error.message); return (data ?? []) as Candidat[]; },
+      });
+      return json(req, { ok: true, ...bilan });
     }
 
     const op = await requireOperator(req);

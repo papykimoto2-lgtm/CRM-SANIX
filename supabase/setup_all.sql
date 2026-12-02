@@ -12995,3 +12995,167 @@ Pour qu'un collaborateur apparaisse dans les attributions et les commissions, l'
 Commission : calculée sur le montant hors taxes de la vente et due uniquement sur une vente effectivement conclue. « Recalculer » refait les commissions depuis les commandes ; « Saisie manuelle » ajoute un cas particulier. Marquer une commission payée seulement quand elle l'est, pour éviter un double paiement.$m$),
   ($m$proc_renouvellement$m$, $m$procedure$m$, $m$Renouvellements de licences et maintenance$m$, null, $m$Onglet Après-vente. L'échéancier propose les relances par palier : J-60, J-30, J-15, J-7 et expiré. Le bouton de facturation crée une facture de renouvellement en brouillon : rien n'est envoyé ni facturé sans accord. La maintenance ne se facture que si le client l'a acceptée ; pour une licence sans maintenance acceptée, cocher « sans maintenance ». « Vérifier expirations » (onglet Licences) recalcule les jours restants et les alertes.$m$)
 on conflict (code) do nothing;
+
+-- ═══ 20270124000000_missions_gardien_v1.sql ═══
+-- Gardien des missions : plus aucune mission ne reste figée, orpheline ou en boucle de reprises.
+-- 1. Orpheline  : mission d'un agent suspendu ou archivé, sans activité depuis 2 h -> annulée (la suspension ne ferme pas les missions).
+-- 2. Figée      : mission « en cours » sans activité depuis 2 h -> « bloquée » (reprise par ai_traiter_missions_bloquees) ; après 3 figements (compte tenu du JOURNAL, pas du texte) -> « échouée » + décision du président.
+-- 3. Non réclamée : mission « à faire » dont l'échéance a plus de 24 h et sans activité depuis 48 h -> UN incident « mission_non_reclamee » (jamais annulée : le président décide).
+-- Chaque décision est tracée dans ai_missions_bloquees_journal.
+create or replace function public.ai_missions_gardien() returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare t record; v_n int; r_orph int := 0; r_fig int := 0; r_ech int := 0; r_nrec int := 0;
+begin
+  if coalesce(auth.role(), 'service_role') <> 'service_role' then raise exception 'Accès refusé' using errcode = '42501'; end if;
+  -- 1. orphelines
+  for t in select k.id, a.code from public.ai_agent_tasks k join public.ai_agents a on a.id = k.agent_id
+            where k.statut in ('a_faire', 'en_cours', 'bloquee') and k.updated_at < now() - interval '2 hours' and (a.etat in ('suspendu', 'archive') or a.archived_at is not null)
+  loop
+    update public.ai_agent_tasks set statut = 'annulee', finished_at = coalesce(finished_at, now()),
+           progression = left(coalesce(progression, '') || E'\n[Système] Annulée : l''agent est suspendu ou archivé.', 8000) where id = t.id;
+    insert into public.ai_missions_bloquees_journal(task_id, agent_code, regle, detail) values (t.id, t.code, 'orpheline', 'Agent suspendu ou archivé');
+    r_orph := r_orph + 1;
+  end loop;
+  -- 2. figées
+  for t in select k.id, k.titre, k.agent_id, a.code from public.ai_agent_tasks k join public.ai_agents a on a.id = k.agent_id
+            where k.statut = 'en_cours' and k.updated_at < now() - interval '2 hours' and a.etat = 'actif' and a.archived_at is null
+  loop
+    select count(*) into v_n from public.ai_missions_bloquees_journal where task_id = t.id and regle = 'figee';
+    if v_n < 3 then
+      update public.ai_agent_tasks set statut = 'bloquee',
+             progression = left(coalesce(progression, '') || E'\n[Système] Figée depuis plus de 2 h (' || (v_n + 1) || '/3) : remise au traitement des blocages.', 8000) where id = t.id;
+      insert into public.ai_missions_bloquees_journal(task_id, agent_code, regle, detail) values (t.id, t.code, 'figee', 'Figement ' || (v_n + 1) || '/3');
+      r_fig := r_fig + 1;
+    else
+      update public.ai_agent_tasks set statut = 'echouee', finished_at = coalesce(finished_at, now()),
+             progression = left(coalesce(progression, '') || E'\n[Système] Clôturée « échouée » : figée 3 fois. Décision du président demandée.', 8000) where id = t.id;
+      insert into public.ai_incidents(gravite, type, agent_id, task_id, message)
+      values ('attention', 'decision_requise', t.agent_id, t.id, left('Mission « ' || t.titre || ' » : figée 3 fois, clôturée. À reprendre, reformuler ou abandonner.', 4000));
+      insert into public.ai_missions_bloquees_journal(task_id, agent_code, regle, detail) values (t.id, t.code, 'echouee', 'Figée 3 fois : décision du président demandée');
+      r_ech := r_ech + 1;
+    end if;
+  end loop;
+  -- 3. non réclamées (un seul incident par mission)
+  for t in select k.id, k.titre, k.agent_id, a.code from public.ai_agent_tasks k join public.ai_agents a on a.id = k.agent_id
+            where k.statut = 'a_faire' and k.echeance is not null and k.echeance < now() - interval '24 hours' and k.updated_at < now() - interval '48 hours'
+              and a.etat = 'actif' and a.archived_at is null
+              and not exists (select 1 from public.ai_incidents i where i.task_id = k.id and i.type = 'mission_non_reclamee')
+  loop
+    insert into public.ai_incidents(gravite, type, agent_id, task_id, message)
+    values ('attention', 'mission_non_reclamee', t.agent_id, t.id, left('Mission « ' || t.titre || ' » : échéance dépassée depuis plus de 24 h et jamais réclamée par l''exécuteur. Vérifier la routine d''exécution ou annuler la mission.', 4000));
+    insert into public.ai_missions_bloquees_journal(task_id, agent_code, regle, detail) values (t.id, t.code, 'non_reclamee', 'Incident ouvert');
+    r_nrec := r_nrec + 1;
+  end loop;
+  return jsonb_build_object('orphelines_annulees', r_orph, 'figees_remises', r_fig, 'figees_echouees', r_ech, 'non_reclamees_signalees', r_nrec);
+end $$;
+revoke all on function public.ai_missions_gardien() from public, anon, authenticated;
+grant execute on function public.ai_missions_gardien() to service_role;
+
+-- Annulation d'une mission par la direction (outil « annuler_mission » du DG et bouton d'interface).
+create or replace function public.ai_mission_annuler(p_id uuid, p_motif text default null) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare t record;
+begin
+  if coalesce(auth.role(), 'service_role') <> 'service_role' and not public.ai_is_direction() then raise exception 'Réservé à la direction' using errcode = '42501'; end if;
+  select k.id, k.statut, a.code into t from public.ai_agent_tasks k join public.ai_agents a on a.id = k.agent_id where k.id = p_id for update of k;
+  if not found then return jsonb_build_object('ok', false, 'erreur', 'Mission introuvable'); end if;
+  if t.statut in ('terminee', 'echouee', 'annulee') then return jsonb_build_object('ok', false, 'erreur', 'Mission déjà clôturée (' || t.statut || ')'); end if;
+  update public.ai_agent_tasks set statut = 'annulee', finished_at = coalesce(finished_at, now()),
+         progression = left(coalesce(progression, '') || E'\n[Direction] Annulée' || coalesce(' : ' || left(btrim(p_motif), 300), '.'), 8000) where id = p_id;
+  insert into public.ai_missions_bloquees_journal(task_id, agent_code, regle, detail) values (p_id, t.code, 'annulee_direction', left(coalesce(p_motif, 'sans motif'), 300));
+  return jsonb_build_object('ok', true, 'id', p_id);
+end $$;
+revoke all on function public.ai_mission_annuler(uuid, text) from public, anon;
+grant execute on function public.ai_mission_annuler(uuid, text) to authenticated, service_role;
+
+-- ═══ 20270125000000_relance_auto_v1.sql ═══
+-- Relance automatique des e-mails sans réponse (écran Commercial → Relances).
+-- Règles : un contact n'est relancé que si son dernier e-mail est resté sans réponse au-delà du délai choisi à l'envoi, depuis moins de 45 jours,
+-- avec au plus `max_envois` e-mails au total (envoi initial compris), jamais s'il a répondu, s'est désinscrit, si son adresse est invalide ou si le dossier est clos.
+-- L'envoi lui-même est fait par la fonction Edge crm-gmail (fenêtre horaire, plafond quotidien, texte fixe). Interrupteur et plafond réglables par la direction.
+create table if not exists public.crm_relance_auto_config (
+  id smallint primary key default 1 check (id = 1),
+  actif boolean not null default true,
+  plafond_jour int not null default 25 check (plafond_jour between 1 and 60),
+  max_envois int not null default 3 check (max_envois between 2 and 6),
+  heure_debut int not null default 9 check (heure_debut between 0 and 23),
+  heure_fin int not null default 17 check (heure_fin between 1 and 24),
+  maj_at timestamptz not null default now(),
+  check (heure_fin > heure_debut)
+);
+insert into public.crm_relance_auto_config(id) values (1) on conflict do nothing;
+alter table public.crm_relance_auto_config enable row level security;
+revoke all on public.crm_relance_auto_config from public, anon, authenticated;
+
+-- Contacts à relancer maintenant, du plus en retard au moins en retard (service uniquement).
+create or replace function public.crm_relance_auto_candidats(p_n int default 5)
+returns table (client_rid text, to_email text, subject text, nb bigint, retard_jours int)
+language plpgsql stable security definer set search_path = public as $$
+declare v_max int;
+begin
+  if coalesce(auth.role(), 'service_role') <> 'service_role' then raise exception 'Accès refusé' using errcode = '42501'; end if;
+  select max_envois into v_max from public.crm_relance_auto_config where id = 1;
+  return query
+  with m as (select x.*, coalesce(x.client_rid, lower(x.to_email)) as k from public.crm_mails x),
+  dernier as (select distinct on (k) * from m order by k, sent_at desc),
+  stats as (select k, count(*) as nb, bool_or(status = 'repondu') as a_repondu from m group by k)
+  select d.client_rid, d.to_email, d.subject, s.nb,
+         greatest(0, floor(extract(epoch from (now() - (d.sent_at + make_interval(days => d.relance_apres_jours)))) / 86400))::int
+    from dernier d join stats s on s.k = d.k
+    left join lateral (select p.opt_out, p.email_statut, p.stage from public.ai_prospects p
+                        where (d.client_rid is not null and p.crm_rid = d.client_rid) or lower(p.email) = lower(d.to_email) limit 1) p on true
+   where d.status = 'envoye' and not s.a_repondu and s.nb < v_max
+     and d.sent_at < now() - make_interval(days => d.relance_apres_jours) and d.sent_at > now() - interval '45 days'
+     and coalesce(p.opt_out, false) = false and coalesce(p.email_statut, 'inconnu') <> 'invalide'
+     and coalesce(p.stage, '') not in ('perdu', 'en_veille', 'marche_gagne')
+   order by d.sent_at + make_interval(days => d.relance_apres_jours), d.to_email
+   limit greatest(1, least(coalesce(p_n, 5), 25));
+end $$;
+revoke all on function public.crm_relance_auto_candidats(int) from public, anon, authenticated;
+grant execute on function public.crm_relance_auto_candidats(int) to service_role;
+
+-- Réglages et compteurs pour la fonction d'envoi (service uniquement).
+create or replace function public.crm_relance_auto_cfg() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if coalesce(auth.role(), 'service_role') <> 'service_role' then raise exception 'Accès refusé' using errcode = '42501'; end if;
+  return (select to_jsonb(c) - 'id' || jsonb_build_object('envoyes_24h', (select count(*) from public.crm_mails where sent_by = 'Relance auto' and status <> 'echec' and sent_at > now() - interval '24 hours')) from public.crm_relance_auto_config c where id = 1);
+end $$;
+revoke all on function public.crm_relance_auto_cfg() from public, anon, authenticated;
+grant execute on function public.crm_relance_auto_cfg() to service_role;
+
+-- État pour l'écran (opérateurs).
+create or replace function public.crm_relance_auto_etat() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_c public.crm_relance_auto_config; v_n int;
+begin
+  if not public.ai_is_operator() then raise exception 'Accès refusé' using errcode = '42501'; end if;
+  select * into v_c from public.crm_relance_auto_config where id = 1;
+  select count(*) into v_n from (
+    with m as (select x.*, coalesce(x.client_rid, lower(x.to_email)) as k from public.crm_mails x),
+    dernier as (select distinct on (k) * from m order by k, sent_at desc),
+    stats as (select k, count(*) as nb, bool_or(status = 'repondu') as a_repondu from m group by k)
+    select 1 from dernier d join stats s on s.k = d.k
+      left join lateral (select p.opt_out, p.email_statut, p.stage from public.ai_prospects p
+                          where (d.client_rid is not null and p.crm_rid = d.client_rid) or lower(p.email) = lower(d.to_email) limit 1) p on true
+     where d.status = 'envoye' and not s.a_repondu and s.nb < v_c.max_envois
+       and d.sent_at < now() - make_interval(days => d.relance_apres_jours) and d.sent_at > now() - interval '45 days'
+       and coalesce(p.opt_out, false) = false and coalesce(p.email_statut, 'inconnu') <> 'invalide' and coalesce(p.stage, '') not in ('perdu', 'en_veille', 'marche_gagne')) z;
+  return jsonb_build_object('actif', v_c.actif, 'plafond_jour', v_c.plafond_jour, 'max_envois', v_c.max_envois, 'heure_debut', v_c.heure_debut, 'heure_fin', v_c.heure_fin,
+    'envoyes_24h', (select count(*) from public.crm_mails where sent_by = 'Relance auto' and status <> 'echec' and sent_at > now() - interval '24 hours'),
+    'en_attente', v_n, 'peut_regler', public.ai_is_direction());
+end $$;
+revoke all on function public.crm_relance_auto_etat() from public, anon;
+grant execute on function public.crm_relance_auto_etat() to authenticated;
+
+-- Interrupteur et plafond (direction), journalisés.
+create or replace function public.crm_relance_auto_regler(p_actif boolean, p_plafond int default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.ai_is_direction() then raise exception 'Réservé à la direction' using errcode = '42501'; end if;
+  update public.crm_relance_auto_config set actif = coalesce(p_actif, actif), plafond_jour = coalesce(p_plafond, plafond_jour), maj_at = now() where id = 1;
+  insert into public.ai_actions(agent, action, payload, ok, cout_usd) values ('relance', 'relance_auto_reglage', jsonb_build_object('actif', p_actif, 'plafond', p_plafond), true, 0);
+  return public.crm_relance_auto_etat();
+end $$;
+revoke all on function public.crm_relance_auto_regler(boolean, int) from public, anon;
+grant execute on function public.crm_relance_auto_regler(boolean, int) to authenticated;

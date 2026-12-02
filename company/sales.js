@@ -22,7 +22,7 @@ const PHASES = [
 const LABEL = Object.fromEntries(STAGES);
 const money = n => `${num(n)} FCFA`;
 const PAGE=50, MAX_ROWS=1000;   // affichage par pages de 50 ; la base est lue jusqu'à 1 000 prospects
-let prospects=[], products=[], offers=[], messages=[], mails=[], mailsErreur="", lectureReponses=null, operators=[], crmOrders=[], crmConfig=null, crmOrdersError="", selected=null, filter={q:"",stage:"",owner:"",canal:"",offre:"",relance:""}, shown=PAGE, vue="prospects";
+let relanceAuto=null, prospects=[], products=[], offers=[], messages=[], mails=[], mailsErreur="", lectureReponses=null, operators=[], crmOrders=[], crmConfig=null, crmOrdersError="", selected=null, filter={q:"",stage:"",owner:"",canal:"",offre:"",relance:""}, shown=PAGE, vue="prospects";
 const VUES=[["pilotage","📊 Pilotage"],["pipeline","🧭 Pipeline"],["prospects","👥 Prospects"],["rdv","📅 Rendez-vous"],["offres","📄 Offres"],["conversations","💬 Conversations"],["relances","🔔 Relances"]];
 const RDV_STAGES=["rdv_propose","rdv_confirme","demo_realisee"];
 const CLOSED=["perdu","en_veille","marche_gagne","deploiement","client_fidelise"];
@@ -63,6 +63,7 @@ export async function loadRelances() {
   try { mails=(await q(S.sb.from("crm_mails").select("id,client_rid,to_email,subject,status,error,sent_at,replied_at,relance_apres_jours").order("sent_at",{ascending:false}).limit(500)))??[]; }
   catch(e){ mails=[]; mailsErreur=e.message; }
   try { lectureReponses=(await q(S.sb.rpc("crm_mail_state")))?.lecture_reponses===true; } catch { lectureReponses=null; }   // null : état inconnu
+  try { relanceAuto=await q(S.sb.rpc("crm_relance_auto_etat")); } catch { relanceAuto=null; }
 }
 /** Derniers échanges, tous prospects confondus (vue Conversations). */
 export async function loadMessages() {
@@ -236,7 +237,11 @@ function vueRelances(){
   const lignes=tout.filter(l=>!filter.relance||l.etat===filter.relance);
   const iaRetard=prospects.filter(p=>p.next_action_at&&new Date(p.next_action_at).getTime()<now&&!p.opt_out&&!CLOSED.includes(p.stage)).sort((a,b)=>new Date(a.next_action_at)-new Date(b.next_action_at));
   const sansContact=prospects.filter(p=>!p.last_outbound_at&&!p.opt_out&&!CLOSED.includes(p.stage)).length;
-  return html`<div class="grid g4" style="margin-bottom:10px">
+  const ra=relanceAuto, carteAuto=ra?html`<div class="card" style="margin-bottom:10px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div><b>${ra.actif?"🤖 Relance automatique active":"⏸ Relance automatique en pause"}</b>
+        <div class="small muted">${ra.actif?`Envoi de ${ra.heure_debut} h à ${ra.heure_fin} h, du lundi au vendredi (Abidjan) · ${ra.envoyes_24h} / ${ra.plafond_jour} envoyés sur 24 h · ${ra.en_attente} contact(s) en attente · ${ra.max_envois} e-mails au plus par contact.`:`Rien n'est envoyé automatiquement. ${ra.en_attente} contact(s) seraient relancés.`} S'arrête seule si le contact répond, répond « STOP », ou si l'adresse est invalide.</div></div>
+      ${ra.peut_regler?html`<button class="btn sm" type="button" data-act="sales-relance-auto" data-actif="${ra.actif?"0":"1"}">${ra.actif?"Mettre en pause":"Activer"}</button>`:""}</div>`:"";
+  return html`${carteAuto}<div class="grid g4" style="margin-bottom:10px">
       <div class="card kpi"><b>${tout.length}</b><span>Contacts relancés par e-mail</span></div>
       <div class="card kpi"><b style="${nb("a_relancer")?"color:var(--danger)":""}">${nb("a_relancer")}</b><span>À relancer maintenant</span></div>
       <div class="card kpi"><b>${sept}</b><span>Relances prévues sous 7 jours</span></div>
@@ -252,7 +257,7 @@ function vueRelances(){
     <h3 style="margin:16px 0 6px">Prospects suivis par les agents IA</h3>
     <div class="grid g2" style="margin-bottom:8px"><div class="card kpi"><b>${sansContact}</b><span>Jamais contactés par les agents</span></div><div class="card kpi"><b style="${iaRetard.length?"color:var(--danger)":""}">${iaRetard.length}</b><span>Action prévue dépassée</span></div></div>
     ${iaRetard.length?html`<div class="scroll"><table class="tbl"><thead><tr><th>Prospect</th><th>Étape</th><th>Action prévue</th><th class="num">Relances sans réponse</th><th></th></tr></thead><tbody>${raw(iaRetard.slice(0,20).map(p=>html`<tr><td><b>${p.entreprise}</b></td><td>${LABEL[p.stage]??p.stage}</td><td class="small">${fmtDT(p.next_action_at)}</td><td class="num">${p.relances_sans_reponse??0}</td><td><button class="btn sm" type="button" data-act="sales-open" data-id="${p.id}">Ouvrir</button></td></tr>`.s).join(""))}</tbody></table></div>`:html`<p class="muted">Aucune action prévue par les agents n'est en retard.</p>`}
-    <p class="small muted" style="margin-top:8px">Règle : un e-mail sans réponse est à relancer au bout du délai choisi à l'envoi (4 jours par défaut), jusqu'à 45 jours. Les relances sont proposées ici ; rien n'est envoyé automatiquement.</p>`;
+    <p class="small muted" style="margin-top:8px">Règle : un e-mail sans réponse est à relancer au bout du délai choisi à l'envoi (4 jours par défaut), jusqu'à 45 jours. Si la relance automatique est active (carte ci-dessus), le texte est fixe et part de 9 h à 17 h, jours ouvrés ; sinon rien n'est envoyé automatiquement.</p>`;
 }
 
 
@@ -500,6 +505,12 @@ export async function salesAction(el) {
   if(el.dataset.act==="sales-new") return newProspectForm();
   if(el.dataset.act==="sales-open") return openProspect(id);
   if(el.dataset.act==="sales-conv") return ouvrirConversation(el.dataset.cle);
+  if(el.dataset.act==="sales-relance-auto"){
+    const actif=el.dataset.actif==="1";
+    if(actif&&!confirm("Activer l'envoi automatique des relances ? Des e-mails partiront de 9 h à 17 h, jours ouvrés, sans validation individuelle."))return;
+    try{ relanceAuto=await q(S.sb.rpc("crm_relance_auto_regler",{p_actif:actif,p_plafond:null})); toast(actif?"Relance automatique activée":"Relance automatique en pause"); }catch(e){ toast(e.message,"err"); }
+    renderSales($("#main")); return;
+  }
   if(el.dataset.act==="sales-refresh"){await loadSales();if(vue==="conversations")await loadMessages();if(vue==="relances")await loadRelances();renderSales($("#main"));return;}
   if(el.dataset.act==="sales-more"){shown+=PAGE;renderSales($("#main"));return;}
   if(el.dataset.act==="sales-vue"){
