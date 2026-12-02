@@ -44,26 +44,20 @@ async function createFacture(b:any,op:any){
 async function payment(b:any,op:any){
  const id=clean(b.facture_id,60), montant=Math.round(Number(b.montant)), mode=clean(b.mode,30);
  if(!id||!Number.isSafeInteger(montant)||montant<=0||!["especes","mobile_money","virement","cheque","autre"].includes(mode)) throw new HttpError(400,"Paiement invalide.");
- const {data:f,error:fe}=await db().from("crm_recouvrement_factures").select("*").eq("id",id).maybeSingle();
- if(fe||!f) throw new HttpError(404,"Facture introuvable.");
- if(["reglee","annulee"].includes(f.statut)||montant>Number(f.montant_ttc)-Number(f.montant_regle)) throw new HttpError(409,"Le montant dépasse le solde restant ou la facture est clôturée.");
- const {error}=await db().from("crm_recouvrement_paiements").insert({facture_id:id,montant,date_paiement:b.date_paiement||day(0),mode,reference:clean(b.reference,100)||null,note:clean(b.note,500)||null,enregistre_par:op.user_id});
- if(error) throw new HttpError(400,error.message);
- const total=Number(f.montant_regle)+montant, statut=total>=Number(f.montant_ttc)?"reglee":"partielle";
- const {data:updated,error:ue}=await db().from("crm_recouvrement_factures").update({montant_regle:total,statut,updated_at:new Date().toISOString(),prochaine_relance_at:null}).eq("id",id).select("*").single();
- if(ue) throw new Error(ue.message);
- await db().from("crm_recouvrement_relances").update({statut:"annule"}).eq("facture_id",id).in("statut",["prepare"]);
- return updated;
+ const {data,error}=await db().rpc("crm_recouvrement_enregistrer_paiement",{
+  p_facture_id:id,p_montant:montant,p_date_paiement:b.date_paiement||day(0),p_mode:mode,
+  p_reference:clean(b.reference,100)||null,p_note:clean(b.note,500)||null,p_user_id:op.user_id
+ });
+ if(error) throw new HttpError(409,error.message);
+ return data;
 }
 async function sendStage(f:any,palier:number,op:any){
  if(!PALIERS.includes(palier as any)) throw new HttpError(400,"Palier inconnu.");
- const {data:existing}=await db().from("crm_recouvrement_relances").select("id,statut").eq("facture_id",f.id).eq("palier",palier).maybeSingle();
- if(existing && ["envoye","remis","lu","prepare"].includes(existing.statut)) throw new HttpError(409,"Ce préavis a déjà été préparé ou envoyé pour cette facture.");
- const {data:reservation,error:reserveError}=await db().from("crm_recouvrement_relances").upsert({facture_id:f.id,palier,canal:"whatsapp",modele:MODELES[palier],contenu:"Préparation de l'envoi",statut:"prepare",envoye_par:op?.user_id||null},{onConflict:"facture_id,palier"}).select("id").single();
- if(reserveError) throw new Error(reserveError.message);
  if(!f.whatsapp_consent||!f.whatsapp_phone) throw new HttpError(409,"Consentement WhatsApp ou numéro manquant.");
  const {data:client}=await db().from("crm_records").select("rid,data").eq("entity","clients").eq("rid",f.client_rid).is("deleted_at",null).maybeSingle();
  if(!client) throw new HttpError(404,"Fiche client introuvable.");
+ const {data:reservation,error:reserveError}=await db().rpc("crm_recouvrement_reserver_relance",{p_facture_id:f.id,p_palier:palier,p_modele:MODELES[palier],p_user_id:op?.user_id??null});
+ if(reserveError) throw new HttpError(409,reserveError.message);
  const nom=clean(client.data?.nom||"Client",100), reste=Number(f.montant_ttc)-Number(f.montant_regle);
  const next=palier===90?null:day((palier===60?30:15));
  const vars=[nom,f.numero,String(reste),next||""].filter(Boolean);
@@ -72,7 +66,7 @@ async function sendStage(f:any,palier:number,op:any){
  try {
   result=await sendTemplate(deps,{user_id:op?.user_id??null,nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
  } catch(e) {
-  await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e),contenu:preview}).eq("id",reservation.id);
+  await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e),contenu:preview}).eq("id",reservation);
   throw e;
  }
  const {error}=await db().from("crm_recouvrement_relances").update({contenu:preview,statut:"envoye",wa_message_id:result.wa_message_id,date_prochaine_etape:next,envoye_par:op?.user_id||null,sent_at:new Date().toISOString()}).eq("id",reservation.id);
