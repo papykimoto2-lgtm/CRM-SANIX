@@ -70,7 +70,7 @@ async function sendStage(f:any,palier:number,op:any){
  const preview=FR[palier]({nom,numero:f.numero,reste:reste.toLocaleString("fr-FR"),prochaine:next||"immédiatement"});
  let result:any;
  try {
-  result=await sendTemplate(deps,{user_id:op?.user_id||"",nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
+  result=await sendTemplate(deps,{user_id:op?.user_id??null,nom:op?.nom||"SANIX Recouvrement"},{client_rid:f.client_rid,to:f.whatsapp_phone,template:MODELES[palier],lang:"fr",params:vars,preview,consent:true});
  } catch(e) {
   await db().from("crm_recouvrement_relances").update({statut:"echec",erreur:errMsg(e),contenu:preview}).eq("id",reservation.id);
   throw e;
