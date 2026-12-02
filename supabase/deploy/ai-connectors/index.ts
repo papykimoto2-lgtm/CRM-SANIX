@@ -42,6 +42,26 @@ async function requireOperator(req) {
   if (!op) throw new HttpError(403, "Acc\xE8s r\xE9serv\xE9 aux op\xE9rateurs commerciaux");
   return op;
 }
+function safeEqual(a, b) {
+  const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
+  if (ea.length !== eb.length) return false;
+  let r = 0;
+  for (let i = 0; i < ea.length; i++) r |= ea[i] ^ eb[i];
+  return r === 0;
+}
+var _cron = null;
+async function cronSecret() {
+  if (_cron && Date.now() - _cron.at < 3e4) return _cron.v;
+  let v = "";
+  try {
+    const { data } = await db().rpc("ai_cron_secret");
+    if (typeof data === "string") v = data;
+  } catch {
+  }
+  if (!v) v = env("CRON_SECRET");
+  _cron = { v, at: Date.now() };
+  return v;
+}
 var HttpError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -273,6 +293,134 @@ async function gmailDeps() {
   return _deps;
 }
 
+// functions/_shared/alertes.ts
+var TELEGRAM_TOKEN_RE = /^\d{6,12}:[A-Za-z0-9_-]{30,}$/;
+var TELEGRAM_CHAT_RE = /^-?\d{5,20}$/;
+var SLACK_URL_RE = /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
+var AlerteError = class extends Error {
+  constructor(message) {
+    super(message);
+  }
+};
+function formaterAlerte(texte, appUrl2) {
+  const t = String(texte ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 3500);
+  const lien = /^https:\/\//.test(appUrl2) ? "\n\n\u2192 " + appUrl2.replace(/\/$/, "") : "";
+  return t + lien;
+}
+var sansSecret = (m, secrets) => secrets.filter(Boolean).reduce((s, x) => s.split(x).join("[secret]"), m).slice(0, 160);
+async function envoyerTelegram(f2, c, texte) {
+  if (!TELEGRAM_TOKEN_RE.test(c.token) || !TELEGRAM_CHAT_RE.test(c.chatId)) throw new AlerteError("Telegram : jeton ou identifiant de conversation au format invalide");
+  let r;
+  try {
+    r = await f2(`https://api.telegram.org/bot${c.token}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: c.chatId, text: texte, disable_web_page_preview: true }), signal: AbortSignal.timeout?.(15e3) });
+  } catch (e) {
+    throw new AlerteError("Telegram injoignable : " + sansSecret(String(e?.message ?? e), [c.token]));
+  }
+  const txt = await r.text();
+  let j = {};
+  try {
+    j = JSON.parse(txt);
+  } catch {
+  }
+  if (!r.ok || j?.ok !== true) throw new AlerteError("Telegram a refus\xE9 l'envoi : " + sansSecret(String(j?.description ?? r.status), [c.token]));
+}
+async function envoyerSlack(f2, url, texte) {
+  if (!SLACK_URL_RE.test(url)) throw new AlerteError("Slack : l'URL doit \xEAtre un webhook entrant https://hooks.slack.com/services/\u2026");
+  let r;
+  try {
+    r = await f2(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: texte }), signal: AbortSignal.timeout?.(15e3) });
+  } catch (e) {
+    throw new AlerteError("Slack injoignable : " + sansSecret(String(e?.message ?? e), [url]));
+  }
+  const txt = (await r.text()).trim();
+  if (!r.ok || txt !== "ok") throw new AlerteError("Slack a refus\xE9 l'envoi : " + sansSecret(txt || String(r.status), [url]));
+}
+
+// functions/_shared/firecrawl.ts
+function validatePublicWebUrl(raw) {
+  if (typeof raw !== "string" || raw.length > 2048) throw new Error("URL invalide ou trop longue");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("URL non valide");
+  }
+  if (url.protocol !== "https:") throw new Error("Seules les URL HTTPS sont autoris\xE9es");
+  if (url.username || url.password) throw new Error("Les identifiants int\xE9gr\xE9s dans l'URL sont interdits");
+  if (url.port && url.port !== "443") throw new Error("Port non standard interdit");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "metadata.google.internal" || host.endsWith(".internal") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":")) {
+    throw new Error("H\xF4te local ou adresse IP interdits");
+  }
+  url.hash = "";
+  return url;
+}
+
+// functions/_shared/mcp.ts
+var McpError = class extends Error {
+  constructor(message) {
+    super(message);
+  }
+};
+var MAX_SORTIE = 4e3;
+function validerUrlMcp(raw) {
+  return validatePublicWebUrl(raw).toString();
+}
+function nettoyerSortie(s, max = MAX_SORTIE) {
+  return String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+}
+function lireReponseRpc(contentType, corps, id) {
+  const brut = corps.trim();
+  if (!brut) return null;
+  if (!/text\/event-stream/i.test(contentType ?? "") && !brut.startsWith("event:") && !brut.startsWith("data:")) {
+    try {
+      const j = JSON.parse(brut);
+      return Array.isArray(j) ? j.find((m) => m?.id === id) ?? null : j;
+    } catch {
+      return null;
+    }
+  }
+  for (const bloc of brut.split(/\n\n+/)) {
+    const data = bloc.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+    if (!data) continue;
+    try {
+      const j = JSON.parse(data);
+      if (j?.id === id) return j;
+    } catch {
+    }
+  }
+  return null;
+}
+async function rpc(f2, url, h, body, attendu) {
+  const r = await f2(url, { method: "POST", headers: h, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout?.(2e4) });
+  if (r.status >= 300 && r.status < 400) throw new McpError("Redirection refus\xE9e par la passerelle");
+  const corps = await r.text();
+  if (!r.ok && attendu !== void 0) throw new McpError("Serveur MCP : HTTP " + r.status);
+  return { r, msg: attendu !== void 0 ? lireReponseRpc(r.headers.get("content-type"), corps, attendu) : null };
+}
+async function ouvrir(f2, url, token) {
+  const h = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...token ? { Authorization: "Bearer " + token } : {} };
+  const init = await rpc(f2, url, h, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "sanix-crm", version: "1" } } }, 1);
+  if (init.msg?.error) throw new McpError("Initialisation refus\xE9e : " + nettoyerSortie(init.msg.error.message, 120));
+  const sid = init.r.headers.get("mcp-session-id");
+  if (sid) h["Mcp-Session-Id"] = sid.slice(0, 200);
+  await rpc(f2, url, h, { jsonrpc: "2.0", method: "notifications/initialized" }).catch(() => {
+  });
+  return h;
+}
+async function decouvrirOutilsMcp(f2, o) {
+  const url = validerUrlMcp(o.url), h = await ouvrir(f2, url, o.token ?? null);
+  const { msg } = await rpc(f2, url, h, { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} }, 3);
+  const liste = Array.isArray(msg?.result?.tools) ? msg.result.tools : [];
+  return liste.slice(0, 50).map((t) => ({ nom: String(t?.name ?? "").slice(0, 60), description: nettoyerSortie(t?.description, 160), lecture_seule: typeof t?.annotations?.readOnlyHint === "boolean" ? t.annotations.readOnlyHint : null })).filter((t) => /^[A-Za-z0-9_.-]{1,60}$/.test(t.nom));
+}
+
+// functions/_shared/sms_at.ts
+function lireSmsEntrant(raw) {
+  const p = new URLSearchParams(raw), from = p.get("from") ?? "", text = p.get("text") ?? "";
+  return from && /^\+?\d{8,15}$/.test(from) && text ? { from, text: text.slice(0, 1e3), id: (p.get("id") ?? "").slice(0, 80) } : null;
+}
+
 // functions/_shared/cinetpay.ts
 var CinetPayError = class extends Error {
   status;
@@ -371,8 +519,24 @@ async function etat() {
   const agenda = { pret: !!acc && acc.status === "connecte" && agendaAutorise(acc.scopes), manque: !acc || acc.status !== "connecte" ? ["Connecter Gmail"] : !agendaAutorise(acc.scopes) ? ["Reconnecter Google avec l'Agenda"] : [] };
   const manque = ["CINETPAY_API_KEY", "CINETPAY_SITE_ID"].filter((n) => !env2(n));
   const mm = { pret: manque.length === 0, manque, notify_url: base() + "/functions/v1/ai-connectors" };
+  const tg = { manque: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"].filter((n) => !env2(n)) }, sl = { manque: ["SLACK_WEBHOOK_URL"].filter((n) => !env2(n)) };
+  const sm = { manque: ["AT_USERNAME", "AT_API_KEY", "AT_CALLBACK_TOKEN"].filter((n) => !env2(n)), rappel_url: base() + "/functions/v1/ai-connectors?token=<AT_CALLBACK_TOKEN>" };
+  const { data: serveurs } = await db().rpc("ai_mcp_serveurs_liste"), nbMcp = Array.isArray(serveurs) ? serveurs.length : 0;
+  const prets = { alertes_telegram: tg.manque.length === 0, alertes_slack: sl.manque.length === 0, sms: sm.manque.length === 0, mcp_generique: nbMcp > 0 };
+  const sync = {};
+  await Promise.all(Object.entries(prets).map(async ([code, pret]) => {
+    const { data } = await db().rpc("ai_connector_sync_statut", { p_code: code, p_pret: pret });
+    sync[code] = data ?? null;
+  }));
   const [a, m] = await Promise.all([db().rpc("ai_connector_sync_statut", { p_code: "google_calendar", p_pret: agenda.pret }), db().rpc("ai_connector_sync_statut", { p_code: "mobile_money", p_pret: mm.pret })]);
-  return { google_calendar: { ...agenda, statut: a.data ?? null }, mobile_money: { ...mm, statut: m.data ?? null } };
+  return {
+    google_calendar: { ...agenda, statut: a.data ?? null },
+    mobile_money: { ...mm, statut: m.data ?? null },
+    alertes_telegram: { pret: prets.alertes_telegram, manque: tg.manque, statut: sync.alertes_telegram },
+    alertes_slack: { pret: prets.alertes_slack, manque: sl.manque, statut: sync.alertes_slack },
+    sms: { pret: prets.sms, manque: sm.manque, rappel_url: sm.rappel_url, statut: sync.sms },
+    mcp_generique: { pret: prets.mcp_generique, manque: nbMcp ? [] : ["D\xE9clarer un serveur MCP"], statut: sync.mcp_generique }
+  };
 }
 async function executer(demandeId) {
   const { data: d, error } = await db().rpc("ai_connector_demande_prendre", { p_id: demandeId });
@@ -403,6 +567,56 @@ async function executer(demandeId) {
     throw e instanceof HttpError ? e : new HttpError(e instanceof GmailError || e instanceof AgendaError || e instanceof CinetPayError ? 502 : 500, msg);
   }
 }
+var appUrl = () => (env2("APP_URL") || "https://crm-sanix.vercel.app").replace(/\/$/, "");
+async function pousser(canal, texte) {
+  if (canal === "telegram") return await envoyerTelegram(f, { token: env2("TELEGRAM_BOT_TOKEN"), chatId: env2("TELEGRAM_CHAT_ID") }, texte);
+  if (canal === "slack") return await envoyerSlack(f, env2("SLACK_WEBHOOK_URL"), texte);
+  throw new AlerteError("Canal inconnu");
+}
+async function flushAlertes() {
+  const { data, error } = await db().rpc("ai_alertes_reserver", { p_n: 10 });
+  if (error) throw new Error(error.message);
+  let envoyees = 0, echecs = 0;
+  for (const a of data ?? []) {
+    try {
+      await pousser(a.canal, formaterAlerte(a.texte, appUrl()));
+      await db().rpc("ai_alerte_resultat", { p_id: a.id, p_ok: true });
+      envoyees++;
+    } catch (e) {
+      echecs++;
+      await db().rpc("ai_alerte_resultat", { p_id: a.id, p_ok: false, p_detail: e instanceof AlerteError ? e.message : "Envoi impossible" });
+    }
+  }
+  return { envoyees, echecs };
+}
+async function testAlerte() {
+  const { data } = await db().from("ai_connectors").select("code, statut").in("code", ["alertes_telegram", "alertes_slack"]);
+  const out = {};
+  for (const c of data ?? []) {
+    const canal = c.code.slice(8);
+    if (c.statut !== "actif") {
+      out[canal] = "non activ\xE9";
+      continue;
+    }
+    try {
+      await pousser(canal, formaterAlerte("\u2705 Test des alertes SANIX : si vous lisez ce message, le canal fonctionne.", appUrl()));
+      out[canal] = "envoy\xE9";
+    } catch (e) {
+      out[canal] = e instanceof AlerteError ? e.message : "\xE9chec";
+    }
+  }
+  return out;
+}
+async function smsEntrant(req, raw) {
+  const attendu = env2("AT_CALLBACK_TOKEN"), recu = new URL(req.url).searchParams.get("token") ?? "";
+  if (!attendu || !safeEqual(recu, attendu)) return new Response("Non autoris\xE9", { status: 401 });
+  const m = lireSmsEntrant(raw);
+  if (m) {
+    const { error } = await db().rpc("ai_sms_entrant", { p_phone: m.from, p_texte: m.text, p_ext_id: m.id });
+    if (error) console.error("ai-connectors sms", error.message);
+  }
+  return new Response("OK", { status: 200 });
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   if (req.method !== "POST") return json(req, { error: "M\xE9thode non autoris\xE9e" }, 405);
@@ -410,6 +624,19 @@ Deno.serve(async (req) => {
     const raw = await req.text();
     if (raw.length > 2e4) throw new HttpError(413, "Requ\xEAte trop volumineuse");
     if (raw.includes("cpm_trans_id")) return await webhook(raw);
+    if (new URL(req.url).searchParams.has("token") && /(^|&)from=/.test(raw)) return await smsEntrant(req, raw);
+    const cronOk = !!req.headers.get("x-cron-secret") && safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret());
+    if (cronOk) {
+      const b = (() => {
+        try {
+          return JSON.parse(raw);
+        } catch {
+          return {};
+        }
+      })();
+      if (b.action === "flush_alertes") return json(req, { ok: true, ...await flushAlertes() }, 200);
+      throw new HttpError(400, "Action inconnue");
+    }
     const op = await requireOperator(req);
     if (op.role !== "direction" && op.role !== "admin") throw new HttpError(403, "R\xE9serv\xE9 \xE0 la direction");
     const body = (() => {
@@ -421,6 +648,19 @@ Deno.serve(async (req) => {
     })();
     const action = String(body.action ?? "");
     if (action === "status") return json(req, await etat(), 200);
+    if (action === "flush_alertes") return json(req, { ok: true, ...await flushAlertes() }, 200);
+    if (action === "alerte_test") return json(req, await testAlerte(), 200);
+    if (action === "mcp_decouvrir") {
+      const code = String(body.code ?? "");
+      const { data: liste } = await db().rpc("ai_mcp_serveurs_liste");
+      const srv = (liste ?? []).find((x) => x.code === code);
+      if (!srv) throw new HttpError(404, "Serveur introuvable");
+      try {
+        return json(req, { outils: await decouvrirOutilsMcp(f, { url: srv.url, token: srv.secret_nom ? env2(srv.secret_nom) || null : null }) }, 200);
+      } catch (e) {
+        throw new HttpError(502, e instanceof McpError ? e.message : "Serveur MCP injoignable");
+      }
+    }
     if (action === "executer") {
       const id = String(body.demande_id ?? "");
       if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, "demande_id invalide");

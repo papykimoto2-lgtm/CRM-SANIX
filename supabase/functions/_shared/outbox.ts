@@ -1,6 +1,6 @@
 // Envoi des messages sortants sous gouvernance : interdit | validation (file d'approbation) | autonome.
 import { audit, db, errMsg } from "./core.ts";
-import { AI_DISCLOSURE, isFirstOutbound, type Prospect, sendEmail, sendWhatsApp, whatsappConfigured } from "./channels.ts";
+import { AI_DISCLOSURE, isFirstOutbound, type Prospect, sendEmail, sendSms, sendWhatsApp, smsDisponible, whatsappConfigured } from "./channels.ts";
 
 export type CommMode = "interdite" | "validation" | "autonome";
 
@@ -14,7 +14,7 @@ export async function commMode(): Promise<CommMode> { return (await commPolicy()
 
 export type DeliverInput = {
   prospect: Prospect & { relances_sans_reponse?: number };
-  canal: "whatsapp" | "email"; objet?: string | null; contenu: string;
+  canal: "whatsapp" | "email" | "sms"; objet?: string | null; contenu: string;
   agentId?: string | null; agentLabel: string; taskId?: string | null;
 };
 export type DeliverResult = { statut: string; detail: string; message_id?: number; approval_id?: string; consigne?: string };
@@ -25,6 +25,7 @@ export async function deliverMessage(i: DeliverInput): Promise<DeliverResult> {
     throw new Error("Communication externe interdite par la gouvernance (ou entreprise en pause) : aucun message ne peut partir.");
   }
   if (i.prospect.opt_out) throw new Error("Prospect désinscrit : envoi interdit");
+  if (i.canal === "sms") { const d = await smsDisponible(); if (!d.ok) throw new Error(`Canal SMS indisponible : ${d.raison}. Utilise WhatsApp ou l'e-mail, ou signale-le dans ton rapport.`); }
   if (consentRequired && !hasChannelPermission(i.prospect, i.canal)) {
     throw new Error(`Envoi ${i.canal} bloqué : la gouvernance exige une preuve de consentement (ai_prospects.consentement)${i.canal === "whatsapp" ? " ou un message entrant de moins de 24 h" : ""}.`);
   }
@@ -51,10 +52,11 @@ export async function deliverMessage(i: DeliverInput): Promise<DeliverResult> {
   return await sendNow(i.prospect, i.canal, i.objet ?? null, contenu, meta, i.agentLabel);
 }
 
-async function sendNow(p: Prospect & { relances_sans_reponse?: number }, canal: "whatsapp" | "email", objet: string | null,
+async function sendNow(p: Prospect & { relances_sans_reponse?: number }, canal: "whatsapp" | "email" | "sms", objet: string | null,
   contenu: string, meta: Record<string, unknown>, agentLabel: string, existingId?: number): Promise<DeliverResult> {
   const res = canal === "whatsapp"
     ? await sendWhatsApp(p, contenu)
+    : canal === "sms" ? await sendSms(p, contenu)
     : await sendEmail(p, objet || "SANIX AFRICA — votre gestion simplifiée", contenu);
   const fullMeta = { ...meta, detail: res.detail, template: res.template ?? false };
   let id = existingId;
@@ -91,10 +93,11 @@ export async function flushOutbox(limit = 20): Promise<{ envoyes: number; en_fil
   const { data: rows, error: claimError } = await db().rpc("ai_claim_outbox", { p_limit: limit });
   if (claimError) throw new Error(`Impossible de réserver l'outbox : ${claimError.message}`);
   let envoyes = 0, en_file = 0;
-  const waOk = whatsappConfigured();
+  const waOk = whatsappConfigured(), smsOk = (await smsDisponible()).ok;
   for (const m of (rows ?? []) as { id: string; prospect_id: string; canal: string; contenu: string; meta: Record<string, unknown> | null }[]) {
     try {
       if (m.canal === "whatsapp" && !waOk) { en_file++; await releaseClaim(m.id, m.meta); continue; }               // mode manuel : un opérateur l'envoie depuis son WhatsApp ; on n'y touche pas (pas de course avec sa confirmation)
+      if (m.canal === "sms" && !smsOk) { en_file++; await releaseClaim(m.id, m.meta); continue; }   // SMS non prêt : le message reste en file
       const { data: p } = await db().from("ai_prospects").select("*").eq("id", m.prospect_id).maybeSingle();
       if (!p || p.opt_out) {
         await db().from("ai_messages").update({ statut: "echec", meta: { ...(m.meta ?? {}), detail: "Prospect désinscrit ou introuvable" } }).eq("id", m.id);
@@ -113,7 +116,7 @@ export async function flushOutbox(limit = 20): Promise<{ envoyes: number; en_fil
 /** Preuve d'autorisation d'écrire à un prospect : consentement daté et justifié, ou (WhatsApp) message entrant de moins de 24 h. */
 export function hasChannelPermission(
   p: DeliverInput["prospect"],
-  canal: "whatsapp" | "email",
+  canal: "whatsapp" | "email" | "sms",
 ): boolean {
   if (canal === "whatsapp" && p.last_inbound_at) {
     const age = Date.now() - Date.parse(p.last_inbound_at);

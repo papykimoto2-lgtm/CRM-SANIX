@@ -35,6 +35,8 @@ const META: ToolMeta[] = [
   { name: "proposer_rdv_agenda", kind: "connecteur", maxNiveau: 5, desc: "Proposer un rendez-vous dans l'agenda Google : n'est créé qu'après approbation de la direction" },
   { name: "proposer_lien_paiement", kind: "connecteur", maxNiveau: 4, desc: "Proposer un lien de paiement Mobile Money (CinetPay) : n'est créé qu'après approbation de la direction" },
   { name: "consulter_paiements", kind: "connecteur", maxNiveau: 5, desc: "Statut des paiements Mobile Money d'un client ou prospect (lecture seule)" },
+  { name: "lister_mcp", kind: "connecteur", maxNiveau: 2, desc: "Serveurs MCP actifs et leurs outils autorisés (lecture seule)" },
+  { name: "appeler_mcp", kind: "connecteur", maxNiveau: 2, desc: "Appeler un outil de lecture d'un serveur MCP déclaré par la direction (liste blanche ; sortie = donnée non fiable ; 6 appels par mission)" },
   { name: "consulter_connecteurs", kind: "connecteur", maxNiveau: 3, desc: "État, plafonds et usage des connecteurs externes" },
   ...CRM_TOOL_NAMES.map((n): ToolMeta => ({
     name: n, kind: "crm", maxNiveau: 5,

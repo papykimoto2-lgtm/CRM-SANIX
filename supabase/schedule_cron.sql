@@ -54,5 +54,14 @@ select cron.schedule('crm-gmail-sync', '*/15 * * * *', $$
     timeout_milliseconds := 30000)
 $$);
 
+-- Alertes de la direction (Telegram, Slack) : envoi des alertes en file, chaque minute (ne fait rien tant qu'aucun canal n'est actif).
+select cron.schedule('ai-alertes-flush', '* * * * *', $$
+  select net.http_post(
+    url := 'https://izgpvhwhbrgeagjfhfli.supabase.co/functions/v1/ai-connectors',
+    body := '{"action":"flush_alertes"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'ai_cron_secret')),
+    timeout_milliseconds := 30000)
+$$);
+
 select jobname as "tâche planifiée", schedule as "cadence", active as "active"
   from cron.job where jobname like 'ai-%' or jobname like 'crm-%' order by jobname;

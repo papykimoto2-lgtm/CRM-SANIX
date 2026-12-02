@@ -78,8 +78,8 @@ const DEFS: Record<string, { description: string; props: Props }> = {
     resume: nul("string") } },
   set_stage: { description: "Fait avancer le prospect dans le pipeline (étapes engageantes réservées à la direction).",
     props: { ...P, stage: S({ enum: [...AGENT_STAGES] }), motif: S() } },
-  send_message: { description: "Envoie un message au prospect (WhatsApp ou e-mail) sous le régime de communication externe fixé par la gouvernance (interdit, validation du président, autonome). Désinscrits bloqués.",
-    props: { ...P, canal: S({ enum: ["whatsapp", "email"] }), objet: nul("string"), contenu: S() } },
+  send_message: { description: "Envoie un message au prospect (WhatsApp, e-mail ou SMS : le SMS exige un consentement SMS et un connecteur activé ; 306 caractères, 7 h–20 h) sous le régime de communication externe fixé par la gouvernance (interdit, validation du président, autonome). Désinscrits bloqués.",
+    props: { ...P, canal: S({ enum: ["whatsapp", "email", "sms"] }), objet: nul("string"), contenu: S() } },
   get_objection: { description: "Bibliothèque d'objections. code null = liste complète.", props: { code: nul("string") } },
   list_free_slots: { description: "Créneaux libres (heure d'Abidjan) du commercial responsable sur 7 jours.", props: P },
   book_appointment: { description: "Réserve un RDV confirmé par le prospect sur un créneau issu de list_free_slots.", props: {
