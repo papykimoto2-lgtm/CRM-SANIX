@@ -88,3 +88,9 @@ console.log("jarvis (logique pure) : OK");
   assert(J.SYSTEM.includes("FORMATION AUX UTILISATEURS") && J.SYSTEM.includes("n'invente aucune procédure"), "règles de formation dans le prompt");
   console.log("jarvis (manuel) : OK");
 }
+{
+  const tag = String.fromCodePoint(0xE0049, 0xE0067, 0xE006E), z = "​‮";
+  const c = J.buildContext({ manuel: [{ code: "proc_test", titre: "Titre" + z, contenu: "Étape un" + tag + " puis" + z + " étape deux" }] });
+  assert(c.includes("Étape un puis étape deux") && !c.includes("​") && !c.includes("‮") && ![...c].some((ch) => ch.codePointAt(0) >= 0xE0000 && ch.codePointAt(0) <= 0xE007F), "contexte de Jarvis : aucun caractère invisible ne passe");
+  console.log("jarvis (Unicode invisible) : OK");
+}

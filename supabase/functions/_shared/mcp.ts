@@ -1,6 +1,7 @@
 // Passerelle MCP en LECTURE SEULE : serveur déclaré par la direction, outil en liste blanche, sortie traitée comme donnée non fiable.
 // Protocole : JSON-RPC sur HTTP (« Streamable HTTP ») : initialize → initialized → tools/call (réponse JSON ou flux SSE). `fetch` injecté (testable sous Node).
 import { validatePublicWebUrl } from "./firecrawl.ts";
+import { stripInvisibleUnicode } from "./sensible.ts";
 export type Fetch = (url: string, init?: any) => Promise<{ ok: boolean; status: number; headers: { get(n: string): string | null }; text(): Promise<string> }>;
 export class McpError extends Error { constructor(message: string) { super(message); } }
 
@@ -10,7 +11,7 @@ export const MAX_ARGS = 2000, MAX_SORTIE = 4000;
 export function validerUrlMcp(raw: string): string { return validatePublicWebUrl(raw).toString(); }
 
 export function nettoyerSortie(s: unknown, max = MAX_SORTIE): string {
-  return String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+  return stripInvisibleUnicode(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 }
 
 /** Réponse JSON ou flux SSE (« data: {…} ») → message JSON-RPC portant l'identifiant demandé. */

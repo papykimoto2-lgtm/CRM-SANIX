@@ -1,5 +1,6 @@
 // Utilitaires communs : env, CORS, client Supabase service, auth opérateur, audit.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.110.0";
+import { stripInvisibleUnicode } from "./sensible.ts";
 
 export function env(name: string, required = true): string {
   const v = Deno.env.get(name) ?? "";
@@ -113,7 +114,7 @@ export function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : (e && typeof e === "object" && "message" in e) ? String((e as { message: unknown }).message) : String(e);
 }
 
-/** Texte provenant d'un tiers (prospect, web) : neutralise les chevrons pour qu'il ne puisse pas fermer une balise de données ni en ouvrir une. */
+/** Texte provenant d'un tiers (prospect, web) : retire les caractères Unicode invisibles et neutralise les chevrons pour qu'il ne puisse ni cacher une instruction, ni fermer une balise de données, ni en ouvrir une. */
 export function neutralize(v: unknown, max = 4000): string {
-  return String(v ?? "").slice(0, max).replace(/</g, "‹").replace(/>/g, "›");
+  return stripInvisibleUnicode(v).slice(0, max).replace(/</g, "‹").replace(/>/g, "›");
 }

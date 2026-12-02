@@ -1,5 +1,11 @@
 // functions/_shared/core.ts
 import { createClient } from "npm:@supabase/supabase-js@2.110.0";
+
+// functions/_shared/sensible.ts
+var INVISIBLE = /[\u200B-\u200F\u2028-\u202F\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB\u00AD\u034F\u061C\u180E\u{E0001}\u{E0020}-\u{E007F}]/gu;
+var stripInvisibleUnicode = (text) => String(text ?? "").replace(INVISIBLE, "");
+
+// functions/_shared/core.ts
 function env(name, required = true) {
   const v = Deno.env.get(name) ?? "";
   if (required && !v) throw new Error(`Variable d'environnement manquante : ${name}`);
@@ -367,7 +373,7 @@ function validerUrlMcp(raw) {
   return validatePublicWebUrl(raw).toString();
 }
 function nettoyerSortie(s, max = MAX_SORTIE) {
-  return String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
+  return stripInvisibleUnicode(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, max);
 }
 function lireReponseRpc(contentType, corps, id) {
   const brut = corps.trim();

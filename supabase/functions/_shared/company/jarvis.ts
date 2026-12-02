@@ -5,6 +5,7 @@
 export const UI_ACTIONS = ["zoom_in", "zoom_out", "reset_view", "auto_rotate_on", "auto_rotate_off", "dynamic_on", "dynamic_off", "panels_hide", "panels_show", "fullscreen", "focus_agent"] as const;
 export const INTERACTIONS = ["note", "contact", "demo", "proposition", "negociation", "relance", "perdu", "converti"] as const;
 import { BROUILLON_STATUTS, LEVEE_STATUTS } from "./jarvis_finance.ts";
+import { stripInvisibleUnicode } from "../sensible.ts";
 export const STATUTS = ["prospect", "client", "inactif"] as const;
 export type JarvisAction =
   | { type: (typeof UI_ACTIONS)[number]; agent_id?: string }
@@ -76,7 +77,7 @@ DIALOGUE DU DIRECTEUR : la section DERNIERS ÉCHANGES AVEC LE DIRECTEUR GÉNÉRA
 Pour une simple question, actions = []. Remplis les champs inutiles d'une action avec une chaîne vide (priorite 0, jours 0).
 Si la demande est ambiguë, pose UNE question courte.`;
 
-const clipS = (s: unknown, n: number) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+const clipS = (s: unknown, n: number) => { const t = stripInvisibleUnicode(s).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 
 const fmtDate = (v: unknown) => { const d = new Date(String(v ?? "")); return Number.isNaN(d.getTime()) ? "?" : new Intl.DateTimeFormat("fr-FR", { timeZone: "Africa/Abidjan", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(d); };
 
