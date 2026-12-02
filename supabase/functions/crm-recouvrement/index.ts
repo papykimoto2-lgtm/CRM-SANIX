@@ -102,6 +102,7 @@ Deno.serve(async req=>{
   }
   const op=await requireOperator(req);
   if(action==="config"){
+   if(!["direction","admin"].includes(op.role)) throw new HttpError(403,"Activation réservée à la Direction ou à l administration.");
    const patch:any={};
    if(typeof b.actif==="boolean") patch.actif=b.actif;
    if(["validation","automatique"].includes(String(b.mode_envoi))) patch.mode_envoi=b.mode_envoi;
