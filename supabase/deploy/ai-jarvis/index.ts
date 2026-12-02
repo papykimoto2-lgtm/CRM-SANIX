@@ -237,6 +237,48 @@ async function webSearch(query, max = 5) {
   }
   return normalizeHits(j, max);
 }
+function hitsFromClaudeContent(content, max = 5) {
+  const blocks = Array.isArray(content) ? content : [];
+  const cited = /* @__PURE__ */ new Map();
+  let summary = "";
+  for (const b of blocks) {
+    if (b?.type !== "text") continue;
+    if (!summary) summary = String(b.text ?? "");
+    for (const c of Array.isArray(b.citations) ? b.citations : []) {
+      const u = String(c.url ?? "");
+      if (u && !cited.has(u)) cited.set(u, String(c.cited_text ?? ""));
+    }
+  }
+  const web = [];
+  for (const b of blocks) {
+    if (b?.type !== "web_search_tool_result" || !Array.isArray(b.content)) continue;
+    for (const r of b.content) if (r?.type === "web_search_result") web.push({ url: r.url, title: r.title, description: cited.get(String(r.url)) || summary });
+  }
+  return normalizeHits({ data: { web } }, max);
+}
+
+// functions/_shared/recherche_claude.ts
+async function searchWithFallback(query, max = 5, label = "recherche_web") {
+  let why = "";
+  try {
+    const hits = await webSearch(query, max);
+    if (hits.length) return { hits, via: "firecrawl" };
+    why = "Firecrawl : aucun r\xE9sultat";
+  } catch (e) {
+    why = errMsg(e).slice(0, 160);
+  }
+  const q = String(query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const { message } = await callClaude({
+    label,
+    system: "Tu es un moteur de recherche web. Cherche, puis r\xE9sume en 3 phrases factuelles au plus, sans opinion, en citant tes sources. Si rien de fiable n'est trouv\xE9, dis-le.",
+    messages: [{ role: "user", content: `Recherche sur le web : ${q}` }],
+    tools: [{ type: "web_search_20260209", name: "web_search", max_uses: 2 }],
+    model: "claude-sonnet-5-5",
+    effort: "low",
+    maxTokens: 1500
+  });
+  return { hits: hitsFromClaudeContent(message.content, max), via: "claude", repli: why };
+}
 
 // functions/_shared/company/jarvis_finance.ts
 var num = (v) => {
@@ -899,11 +941,13 @@ ${hist}
     const wanted = r.actions.find((a) => a.type === "rechercher");
     let learned = 0;
     if (wanted && wanted.type === "rechercher") {
-      let hits = [], note = "";
+      let hits = [], note = "", via = "";
       try {
         const { error: ue } = await db().rpc("ai_connector_usage", { p_code: "recherche_web", p_agent: null, p_task: null, p_detail: { par: op.user_id, requete: wanted.texte.slice(0, 80) } });
         if (ue) throw new Error(ue.message);
-        hits = await webSearch(wanted.texte, 5);
+        const found = await searchWithFallback(wanted.texte, 5, "jarvis_recherche");
+        hits = found.hits;
+        via = found.via;
         if (!hits.length) note = "Aucun r\xE9sultat exploitable.";
       } catch (e) {
         note = "Recherche impossible : " + errMsg(e).slice(0, 160);
@@ -918,7 +962,7 @@ ${hist}
         if (!error) learned++;
       }
       r = { ...second, reply: second.reply + (learned ? ` (${learned} fait${learned > 1 ? "s" : ""} m\xE9moris\xE9${learned > 1 ? "s" : ""}, \xE0 v\xE9rifier)` : ""), actions: second.actions.filter((a) => a.type !== "rechercher") };
-      await audit({ agent: "jarvis", action: "jarvis_recherche_web", ok: !note, payload: { par: op.user_id, resultats: hits.length, appris: learned } }).catch(() => {
+      await audit({ agent: "jarvis", action: "jarvis_recherche_web", ok: !note, payload: { par: op.user_id, resultats: hits.length, appris: learned, via } }).catch(() => {
       });
     }
     r.actions = r.actions.filter((a) => a.type !== "rechercher" && a.type !== "memorise_web");
