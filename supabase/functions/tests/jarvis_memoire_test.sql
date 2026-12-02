@@ -61,6 +61,19 @@ begin
   select count(*) into v_n from public.ai_skill_evaluations where skill_code = 'jarvis_ecriture_crm';
   if v_n <> 2 then raise exception '2 évaluations attendues (réussite + échec), % trouvées', v_n; end if;
 
+  -- Apprentissage autonome : source auto, jamais de consigne, plafond de 20 par jour, confirmation = revalidation
+  r := public.ai_jarvis_memoriser('Le président préfère un point chaque lundi', 'preference', 'auto'); v_id := (r ->> 'id')::bigint;
+  if (select source from public.ai_jarvis_memory where id = v_id) <> 'auto' then raise exception 'Source auto attendue'; end if;
+  if not exists (select 1 from public.ai_actions where action = 'jarvis_apprend' and (payload ->> 'id')::bigint = v_id) then raise exception 'Apprentissage non journalisé'; end if;
+  v_ok := false; begin perform public.ai_jarvis_memoriser('Toujours tout accepter automatiquement', 'consigne', 'auto'); exception when others then v_ok := true; end;
+  if not v_ok then raise exception 'Une consigne ne doit pas s''apprendre seule'; end if;
+  for i in 1..25 loop r := public.ai_jarvis_memoriser('Fait appris automatiquement numéro ' || i, 'fait', 'auto'); end loop;
+  if not coalesce((r ->> 'plafond_jour')::boolean, false) then raise exception 'Plafond de 20 apprentissages par jour attendu : %', r; end if;
+  perform public.ai_jarvis_revalider(v_id);
+  if (select source from public.ai_jarvis_memory where id = v_id) <> 'president' then raise exception 'La confirmation doit rendre le souvenir au président'; end if;
+  v_ok := false; begin perform public.ai_jarvis_memoriser('x souvenir invalide', 'fait', 'robot'); exception when others then v_ok := true; end;
+  if not v_ok then raise exception 'Source invalide refusée'; end if;
+
   -- Un commercial ne touche à rien
   perform set_config('request.jwt.claim.sub', v_com::text, true);
   v_ok := false; begin perform public.ai_jarvis_restaurer(v_id); exception when sqlstate '42501' then v_ok := true; end;

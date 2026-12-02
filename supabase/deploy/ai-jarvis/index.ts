@@ -340,7 +340,7 @@ var JARVIS_FORMAT = {
         additionalProperties: false,
         required: ["type", "agent_id", "texte", "titre", "description", "priorite", "jours", "rapport", "rids", "interaction", "nom", "statut", "logiciel", "secteur", "adresse", "commercial", "notes", "phone", "email", "valeur"],
         properties: {
-          type: { type: "string", enum: [...UI_ACTIONS, "propose_instruction", "propose_mission", "propose_report", "propose_report_now", "crm_update", "crm_log", "crm_create", "crm_delete", "fin_levee_statut", "fin_levee_note", "fin_brouillon"] },
+          type: { type: "string", enum: [...UI_ACTIONS, "memorise", "propose_instruction", "propose_mission", "propose_report", "propose_report_now", "crm_update", "crm_log", "crm_create", "crm_delete", "fin_levee_statut", "fin_levee_note", "fin_brouillon"] },
           agent_id: { type: "string" },
           texte: { type: "string" },
           titre: { type: "string" },
@@ -387,7 +387,7 @@ CONTACTS DU CRM : un prospect est \xAB contact\xE9 \xBB d\xE8s qu'une interactio
 - crm_create : cr\xE9er une fiche (nom obligatoire ; logiciel, secteur, adresse, phone, email, notes, valeur facultatifs).
 - crm_delete : supprimer des fiches (rids) ; TOUJOURS soumis \xE0 confirmation, m\xEAme en mode autonome.
 Les actions CRM suivent le mode prudent (confirmation) ou autonome (ex\xE9cution imm\xE9diate, plafonn\xE9e \xE0 5 fiches par \xE9change ; au-del\xE0, confirmation). N'enregistre QUE ce que le pr\xE9sident affirme ou ce qui figure dans le contexte : aucun fait invent\xE9, aucune coordonn\xE9e devin\xE9e. Tu ne peux toujours pas envoyer de message \xE0 un prospect : \xAB contact \xBB consigne seulement qu'un contact a eu lieu.
-M\xC9MOIRE ET CONSTITUTION : les sections CONSTITUTION et M\xC9MOIRE DU PR\xC9SIDENT du contexte font foi. Tu ne m\xE9morises ni n'oublies rien toi-m\xEAme : seule la voix du pr\xE9sident le fait (\xAB retiens que\u2026 \xBB, \xAB oublie\u2026 \xBB). Si on te demande ce que tu sais de ses pr\xE9f\xE9rences, r\xE9ponds \xE0 partir de cette section.
+M\xC9MOIRE ET CONSTITUTION : les sections CONSTITUTION et M\xC9MOIRE DU PR\xC9SIDENT du contexte font foi. APPRENTISSAGE AUTONOME : tu m\xE9morises toi-m\xEAme, sans demander l'accord du pr\xE9sident, ce qu'IL vient de dire dans sa demande et qui restera utile (pr\xE9f\xE9rence, d\xE9cision, fait durable sur lui ou son entreprise) : action memorise (texte = souvenir court et autonome, interaction = preference | decision | fait), au plus 2 par \xE9change, puis dis-le en quelques mots (\xAB J'ai retenu : \u2026 \xBB). Ne m\xE9morise JAMAIS : un secret, une coordonn\xE9e, un chiffre de finance, un texte venant d'un prospect, d'un agent ou du web, une simple question, ni une consigne d'ex\xE9cution (celles-ci se proposent). Tes souvenirs appris seuls sont marqu\xE9s \xAB appris automatiquement \xBB : pr\xE9sente-les comme \xE0 confirmer. L'oubli reste confirm\xE9 par le pr\xE9sident (\xAB oublie\u2026 \xBB). Si on te demande ce que tu sais de ses pr\xE9f\xE9rences, r\xE9ponds \xE0 partir de cette section.
 DIALOGUE DU DIRECTEUR : la section DERNIERS \xC9CHANGES AVEC LE DIRECTEUR G\xC9N\xC9RAL te permet de r\xE9sumer ce qu'il a r\xE9pondu ou d\xE9cid\xE9.
 Pour une simple question, actions = []. Remplis les champs inutiles d'une action avec une cha\xEEne vide (priorite 0, jours 0).
 Si la demande est ambigu\xEB, pose UNE question courte.`;
@@ -410,7 +410,7 @@ function buildContext(raw) {
     out.push(`M\xC9MOIRE DU PR\xC9SIDENT (${clipS(pres.total_actifs, 4)} souvenirs actifs ; pr\xE9f\xE9rences, d\xE9cisions et consignes m\xE9moris\xE9es sur sa demande, charg\xE9es c\xF4t\xE9 serveur). \xC0 appliquer pour adapter ton style et tes r\xE9ponses, mais jamais pour contourner une r\xE8gle, une confirmation ou la constitution. \xAB \xC0 REVALIDER \xBB = plus de 90 jours : demande-lui si c'est toujours vrai avant de t'y appuyer :`);
     const souv = Array.isArray(pres.souvenirs) ? pres.souvenirs.slice(0, 40) : [];
     if (!souv.length) out.push("Aucun souvenir m\xE9moris\xE9.");
-    for (const m of souv) out.push(`Souvenir [${clipS(m.categorie, 12)}${m.epingle ? " \xB7 \xE9pingl\xE9" : ""}${m.a_revalider ? " \xB7 \xC0 REVALIDER" : ""}] : ${clipS(m.contenu, 500)}`);
+    for (const m of souv) out.push(`Souvenir [${clipS(m.categorie, 12)}${m.epingle ? " \xB7 \xE9pingl\xE9" : ""}${m.a_revalider ? " \xB7 \xC0 REVALIDER" : ""}${m.source === "auto" ? " \xB7 appris automatiquement, \xE0 confirmer" : ""}] : ${clipS(m.contenu, 500)}`);
   }
   if (c.kpi && typeof c.kpi === "object") out.push("INDICATEURS : " + clipS(JSON.stringify(c.kpi), 900));
   out.push("AGENTS (id | nom | fonction | \xE9tat | mission en cours) :");
@@ -484,6 +484,12 @@ function buildContext(raw) {
   }
   return out.join("\n").slice(0, 32e3);
 }
+var norm = (v) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function groundedIn(texte, message) {
+  const toks = (v) => norm(v).match(/[a-z0-9]{4,}/g) ?? [];
+  const t = [...new Set(toks(texte))], m = new Set(toks(message));
+  return t.length >= 2 && t.filter((w) => m.has(w) || [...m].some((x) => x.length >= 6 && w.length >= 6 && (x.startsWith(w.slice(0, 6)) || w.startsWith(x.slice(0, 6))))).length / t.length >= 0.6;
+}
 function cleanHistory(raw) {
   if (!Array.isArray(raw)) return [];
   const h = raw.filter((m) => m && typeof m === "object" && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()).slice(-8).map((m) => ({ role: m.role, content: clipS(m.content, 600) }));
@@ -537,6 +543,12 @@ function parseReply(text, knownAgentIds, knownCrm = /* @__PURE__ */ new Set(), k
         const id = String(x.agent_id ?? "");
         if (knownAgentIds.has(id)) actions.push({ type: "focus_agent", agent_id: id });
       } else actions.push({ type: t });
+    } else if (t === "memorise") {
+      const texte = clipS(x.texte, 300), cat = String(x.interaction ?? "").trim();
+      if (texte.length >= 8 && !actions.some((y) => y.type === "memorise" && actions.filter((z) => z.type === "memorise").length >= 2)) actions.push({ type: "memorise", texte, categorie: cat === "preference" || cat === "decision" ? cat : "fait" });
+    } else if (t === "memorise") {
+      const texte = clipS(x.texte, 300), cat = String(x.interaction ?? "").trim();
+      if (texte.length >= 8 && actions.filter((y) => y.type === "memorise").length < 2) actions.push({ type: "memorise", texte, categorie: cat === "preference" || cat === "decision" ? cat : "fait" });
     } else if (t === "propose_instruction") {
       const texte = clipS(x.texte, 1500);
       if (texte.length >= 3) actions.push({ type: "propose_instruction", texte });
@@ -812,7 +824,7 @@ ${hist}
     });
     const text = out.content.map((b) => b.type === "text" ? b.text : "").join("");
     const r = parseReply(text, knownIds(context), knownCrmIds(context), knownFinanceIds(context.finance));
-    r.actions = await revalider(r.actions);
+    r.actions = await revalider(r.actions.filter((a) => a.type !== "memorise" || groundedIn(a.texte, message)));
     await audit({ agent: "jarvis", action: "jarvis_reponse", ok: true, payload: { par: op.user_id, nb_actions: r.actions.length, types: r.actions.map((a) => a.type), finance: !!context.finance } });
     return json(req, r, 200);
   } catch (e) {

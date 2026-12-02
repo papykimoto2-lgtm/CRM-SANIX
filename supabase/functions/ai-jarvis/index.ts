@@ -2,7 +2,7 @@
 // Corps : { message, history?, context } → { reply, actions }. Modèle Sonnet, budget IA appliqué par callClaude.
 import { audit, cors, db, errMsg, HttpError, json, requireOperator } from "../_shared/core.ts";
 import { BudgetError, callClaude, LlmKeyMissingError, ProviderBillingError, ProviderConfigurationError, ProviderQuotaError, TransientLlmError } from "../_shared/llm.ts";
-import { buildContext, cleanHistory, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownIds, parseReply, SYSTEM } from "../_shared/company/jarvis.ts";
+import { buildContext, cleanHistory, groundedIn, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownIds, parseReply, SYSTEM } from "../_shared/company/jarvis.ts";
 import { commissions, compta, FINANCE_LIMITES, knownFinanceIds, levee } from "../_shared/company/jarvis_finance.ts";
 
 
@@ -187,7 +187,7 @@ Deno.serve(async (req) => {
     });
     const text = out.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     const r = parseReply(text, knownIds(context), knownCrmIds(context), knownFinanceIds(context.finance));
-    r.actions = await revalider(r.actions);
+    r.actions = await revalider(r.actions.filter((a) => a.type !== "memorise" || groundedIn(a.texte, message)));
     await audit({ agent: "jarvis", action: "jarvis_reponse", ok: true, payload: { par: op.user_id, nb_actions: r.actions.length, types: r.actions.map((a) => a.type), finance: !!context.finance } });
     return json(req, r, 200);
   } catch (e) {
