@@ -3,6 +3,7 @@
 // un seul endroit applique le budget IA quotidien / mensuel / par agent.
 import Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
 import { audit, db, errMsg } from "./core.ts";
+import { entreeTotale, tailleSections } from "./llm_mesure.ts";
 
 export type ModelId = "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5";
 export type Effort = "low" | "medium" | "high" | "max";
@@ -145,8 +146,10 @@ export async function callClaude(o: CallOpts): Promise<CallResult> {
     agent: o.label, action: "llm_turn", agent_id: o.agentId ?? null, task_id: o.taskId ?? null,
     prospect_id: o.prospectId ?? null, mission_id: o.missionId ?? null,
     // cache_lu / cache_ecrit : tokens d'entrée servis par le cache (tarif réduit) ou écrits dans le cache ; tokens_in ne compte que le plein tarif
+    // entree_total : taille réelle de l'entrée (plein tarif + cache) ; octets : caractères par section (système, outils, 1er message = contexte de mission, suite = tours et résultats d'outils)
     payload: { stop: message.stop_reason, model: message.model, effort: o.effort ?? "medium",
-      cache_lu: message.usage.cache_read_input_tokens ?? 0, cache_ecrit: message.usage.cache_creation_input_tokens ?? 0 },
+      cache_lu: message.usage.cache_read_input_tokens ?? 0, cache_ecrit: message.usage.cache_creation_input_tokens ?? 0,
+      entree_total: entreeTotale(message.usage), octets: tailleSections({ system: o.system, tools: o.tools as unknown[] | undefined, messages: o.messages as { content: unknown }[] }) },
     tokens_in: message.usage.input_tokens, tokens_out: message.usage.output_tokens, cout_usd: Number(cost.toFixed(6)),
   });
   return { message, cost };

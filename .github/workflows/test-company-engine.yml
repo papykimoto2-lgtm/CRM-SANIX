@@ -124,6 +124,9 @@ jobs:
       - name: Test d'intégration — masquage des données sensibles (cartes, IBAN, clés)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/masquage_sensible_test.sql
 
+      - name: Test d'intégration — mesure des appels IA (taille réelle des contextes)
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/mesure_appels_ia_test.sql
+
       - name: Test d'intégration — alertes, SMS entrant et passerelle MCP
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_alertes_sms_mcp_test.sql
 
@@ -131,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/jt
-          for m in agenda cinetpay alertes sms_at mcp sensible; do npx --yes esbuild "supabase/functions/_shared/$m.ts" --bundle --format=cjs --platform=node --outfile="/tmp/jt/$m.cjs" --log-level=error; done
+          for m in agenda cinetpay alertes sms_at mcp sensible llm_mesure; do npx --yes esbuild "supabase/functions/_shared/$m.ts" --bundle --format=cjs --platform=node --outfile="/tmp/jt/$m.cjs" --log-level=error; done
           npx --yes esbuild supabase/functions/_shared/company/jarvis.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/jarvis.cjs --log-level=error
           npx --yes esbuild supabase/functions/_shared/recherche.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/recherche.cjs --log-level=error
           npx --yes esbuild supabase/functions/_shared/company/connecteurs.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/connecteurs.cjs --log-level=error
@@ -139,6 +142,7 @@ jobs:
           node supabase/functions/tests/alertes_sms_mcp_node_test.cjs /tmp/jt/alertes.cjs /tmp/jt/sms_at.cjs /tmp/jt/mcp.cjs
           node supabase/functions/tests/jarvis_node_test.cjs /tmp/jt/jarvis.cjs
           node supabase/functions/tests/sensible_node_test.cjs /tmp/jt/sensible.cjs
+          node supabase/functions/tests/llm_mesure_node_test.cjs /tmp/jt/llm_mesure.cjs
           node supabase/functions/tests/recherche_node_test.cjs /tmp/jt/recherche.cjs
           node supabase/functions/tests/connecteurs_node_test.cjs /tmp/jt/connecteurs.cjs
 
