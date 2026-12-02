@@ -522,6 +522,46 @@ async function gmailDeps() {
   return _deps;
 }
 
+// functions/_shared/sms_at.ts
+var SmsError = class extends Error {
+  constructor(message) {
+    super(message);
+  }
+};
+function normaliserMsisdn(raw) {
+  const d = String(raw ?? "").replace(/\D/g, "").replace(/^00/, "");
+  return d.length >= 10 && d.length <= 15 ? "+" + d : null;
+}
+var dansHeuresSms = (d) => d.getUTCHours() >= 7 && d.getUTCHours() < 20;
+function construireSms(contenu, mention, max = 306) {
+  const base = String(contenu ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  const m = (mention ?? "").replace(/\s+/g, " ").trim(), reserve = m ? m.length + 1 : 0;
+  return (base.slice(0, Math.max(0, max - reserve)).trim() + (m ? " " + m : "")).trim();
+}
+async function envoyerSms(f, c, to, message) {
+  if (!/^\+\d{10,15}$/.test(to)) throw new SmsError("Num\xE9ro invalide");
+  if (!message.trim()) throw new SmsError("Message vide");
+  const host = c.sandbox ? "api.sandbox.africastalking.com" : "api.africastalking.com";
+  const form = new URLSearchParams({ username: c.username, to, message, ...c.sender ? { from: c.sender } : {} });
+  let r;
+  try {
+    r = await f(`https://${host}/version1/messaging`, { method: "POST", headers: { apiKey: c.apiKey, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form.toString(), signal: AbortSignal.timeout?.(2e4) });
+  } catch (e) {
+    throw new SmsError("Africa's Talking injoignable : " + String(e?.message ?? e).split(c.apiKey).join("[secret]").slice(0, 120));
+  }
+  const txt = await r.text();
+  let j = {};
+  try {
+    j = JSON.parse(txt);
+  } catch {
+  }
+  const rec = j?.SMSMessageData?.Recipients?.[0];
+  if (!r.ok || !rec) throw new SmsError("Africa's Talking a refus\xE9 l'envoi (" + (r.status || "?") + ") : " + String(j?.SMSMessageData?.Message ?? txt).slice(0, 120));
+  const code = Number(rec.statusCode);
+  if (![100, 101, 102].includes(code)) throw new SmsError("SMS non envoy\xE9 : " + String(rec.status ?? code).slice(0, 80));
+  return { id: String(rec.messageId ?? ""), statut: String(rec.status ?? "Sent"), cout: typeof rec.cost === "string" ? rec.cost : null };
+}
+
 // functions/_shared/channels.ts
 var AI_DISCLOSURE = "Je suis l'assistant commercial virtuel (IA) de SANIX AFRICA ; un conseiller humain peut prendre le relais \xE0 tout moment.";
 var WA_WINDOW_MS = 24 * 3600 * 1e3;
@@ -592,6 +632,30 @@ async function isFirstOutbound(prospectId) {
   const { count } = await db().from("ai_messages").select("id", { count: "exact", head: true }).eq("prospect_id", prospectId).eq("sens", "sortant").in("statut", ["envoye", "delivre", "lu", "a_envoyer"]);
   return (count ?? 0) === 0;
 }
+var STOP_SMS = "R\xE9pondez STOP pour vous d\xE9sinscrire.";
+async function smsDisponible() {
+  if (!env("AT_USERNAME", false) || !env("AT_API_KEY", false) || !env("AT_CALLBACK_TOKEN", false)) return { ok: false, raison: "SMS non configur\xE9 (secrets Africa's Talking absents)" };
+  const { data } = await db().from("ai_connectors").select("statut").eq("code", "sms").maybeSingle();
+  return data?.statut === "actif" ? { ok: true } : { ok: false, raison: "Connecteur SMS non activ\xE9 par la direction" };
+}
+async function sendSms(p, text) {
+  if (p.opt_out) return { ok: false, statut: "echec", detail: "Prospect d\xE9sinscrit : envoi interdit" };
+  const dispo = await smsDisponible();
+  if (!dispo.ok) return { ok: false, statut: "a_envoyer", detail: dispo.raison ?? "SMS indisponible" };
+  const to = normaliserMsisdn(p.phone_norm ?? p.telephone ?? p.whatsapp);
+  if (!to) return { ok: false, statut: "echec", detail: "Aucun num\xE9ro de t\xE9l\xE9phone exploitable" };
+  if (!dansHeuresSms(/* @__PURE__ */ new Date())) return { ok: false, statut: "a_envoyer", detail: "Hors des heures autoris\xE9es (7 h\u201320 h) : le SMS partira \xE0 la prochaine heure ouvr\xE9e" };
+  const avecMention = text.endsWith(AI_DISCLOSURE), corps = avecMention ? text.slice(0, -AI_DISCLOSURE.length).trim() : text;
+  const message = construireSms(corps, [avecMention ? AI_DISCLOSURE : "", STOP_SMS].filter(Boolean).join(" "));
+  const { error: ue } = await db().rpc("ai_connector_usage", { p_code: "sms", p_agent: null, p_task: null, p_detail: { prospect: p.id } });
+  if (ue) return { ok: false, statut: "a_envoyer", detail: ue.message };
+  try {
+    const r = await envoyerSms((u, i) => fetch(u, i), { username: env("AT_USERNAME"), apiKey: env("AT_API_KEY"), sender: env("AT_SENDER_ID", false) || void 0, sandbox: env("AT_SANDBOX", false) === "1" }, to, message);
+    return { ok: true, statut: "envoye", detail: "SMS envoy\xE9" + (r.cout ? " (" + r.cout + ")" : ""), external_id: r.id || void 0 };
+  } catch (e) {
+    return { ok: false, statut: "echec", detail: e instanceof SmsError ? e.message : "Envoi SMS impossible" };
+  }
+}
 
 // functions/_shared/outbox.ts
 async function commPolicy() {
@@ -605,6 +669,10 @@ async function deliverMessage(i) {
     throw new Error("Communication externe interdite par la gouvernance (ou entreprise en pause) : aucun message ne peut partir.");
   }
   if (i.prospect.opt_out) throw new Error("Prospect d\xE9sinscrit : envoi interdit");
+  if (i.canal === "sms") {
+    const d = await smsDisponible();
+    if (!d.ok) throw new Error(`Canal SMS indisponible : ${d.raison}. Utilise WhatsApp ou l'e-mail, ou signale-le dans ton rapport.`);
+  }
   if (consentRequired && !hasChannelPermission(i.prospect, i.canal)) {
     throw new Error(`Envoi ${i.canal} bloqu\xE9 : la gouvernance exige une preuve de consentement (ai_prospects.consentement)${i.canal === "whatsapp" ? " ou un message entrant de moins de 24 h" : ""}.`);
   }
@@ -643,7 +711,7 @@ ${AI_DISCLOSURE}`;
   return await sendNow(i.prospect, i.canal, i.objet ?? null, contenu, meta, i.agentLabel);
 }
 async function sendNow(p, canal, objet, contenu, meta, agentLabel, existingId) {
-  const res = canal === "whatsapp" ? await sendWhatsApp(p, contenu) : await sendEmail(p, objet || "SANIX AFRICA \u2014 votre gestion simplifi\xE9e", contenu);
+  const res = canal === "whatsapp" ? await sendWhatsApp(p, contenu) : canal === "sms" ? await sendSms(p, contenu) : await sendEmail(p, objet || "SANIX AFRICA \u2014 votre gestion simplifi\xE9e", contenu);
   const fullMeta = { ...meta, detail: res.detail, template: res.template ?? false };
   let id = existingId;
   if (existingId) {
@@ -764,8 +832,8 @@ var DEFS = {
     props: { ...P, stage: S({ enum: [...AGENT_STAGES] }), motif: S() }
   },
   send_message: {
-    description: "Envoie un message au prospect (WhatsApp ou e-mail) sous le r\xE9gime de communication externe fix\xE9 par la gouvernance (interdit, validation du pr\xE9sident, autonome). D\xE9sinscrits bloqu\xE9s.",
-    props: { ...P, canal: S({ enum: ["whatsapp", "email"] }), objet: nul("string"), contenu: S() }
+    description: "Envoie un message au prospect (WhatsApp, e-mail ou SMS : le SMS exige un consentement SMS et un connecteur activ\xE9 ; 306 caract\xE8res, 7 h\u201320 h) sous le r\xE9gime de communication externe fix\xE9 par la gouvernance (interdit, validation du pr\xE9sident, autonome). D\xE9sinscrits bloqu\xE9s.",
+    props: { ...P, canal: S({ enum: ["whatsapp", "email", "sms"] }), objet: nul("string"), contenu: S() }
   },
   get_objection: { description: "Biblioth\xE8que d'objections. code null = liste compl\xE8te.", props: { code: nul("string") } },
   list_free_slots: { description: "Cr\xE9neaux libres (heure d'Abidjan) du commercial responsable sur 7 jours.", props: P },
@@ -1297,6 +1365,8 @@ function activityFor(tool, input) {
     case "rechercher_web":
       return "recherche_prospects";
     case "get_prospect":
+    case "lister_mcp":
+    case "appeler_mcp":
     case "consulter_paiements":
     case "proposer_lien_paiement":
     case "rappeler_equipe":

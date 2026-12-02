@@ -109,15 +109,19 @@ jobs:
       - name: Test d'intégration — connecteurs d'écriture (Agenda, Mobile Money — demandes, exécution, paiements)
         run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_ecriture_test.sql
 
+      - name: Test d'intégration — alertes, SMS entrant et passerelle MCP
+        run: psql -v ON_ERROR_STOP=1 -d vc_tpl -f supabase/functions/tests/connecteurs_alertes_sms_mcp_test.sql
+
       - name: Tests purs — Agenda, CinetPay et Jarvis (Node)
         run: |
           set -euo pipefail
           mkdir -p /tmp/jt
-          for m in agenda cinetpay; do npx --yes esbuild "supabase/functions/_shared/$m.ts" --bundle --format=cjs --platform=node --outfile="/tmp/jt/$m.cjs" --log-level=error; done
+          for m in agenda cinetpay alertes sms_at mcp; do npx --yes esbuild "supabase/functions/_shared/$m.ts" --bundle --format=cjs --platform=node --outfile="/tmp/jt/$m.cjs" --log-level=error; done
           npx --yes esbuild supabase/functions/_shared/company/jarvis.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/jarvis.cjs --log-level=error
           npx --yes esbuild supabase/functions/_shared/recherche.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/recherche.cjs --log-level=error
           npx --yes esbuild supabase/functions/_shared/company/connecteurs.ts --bundle --format=cjs --platform=node --outfile=/tmp/jt/connecteurs.cjs --log-level=error
           node supabase/functions/tests/agenda_paiement_node_test.cjs /tmp/jt/agenda.cjs /tmp/jt/cinetpay.cjs
+          node supabase/functions/tests/alertes_sms_mcp_node_test.cjs /tmp/jt/alertes.cjs /tmp/jt/sms_at.cjs /tmp/jt/mcp.cjs
           node supabase/functions/tests/jarvis_node_test.cjs /tmp/jt/jarvis.cjs
           node supabase/functions/tests/recherche_node_test.cjs /tmp/jt/recherche.cjs
           node supabase/functions/tests/connecteurs_node_test.cjs /tmp/jt/connecteurs.cjs

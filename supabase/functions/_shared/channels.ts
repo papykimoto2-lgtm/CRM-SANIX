@@ -4,6 +4,7 @@
 import { db, env } from "./core.ts";
 import { sendAgentMail } from "./gmail.ts";
 import { gmailDeps } from "./gmail_store.ts";
+import { construireSms, dansHeuresSms, envoyerSms, normaliserMsisdn, SmsError } from "./sms_at.ts";
 
 export type Prospect = {
   id: string; entreprise: string; decideur: string | null; email: string | null;
@@ -106,4 +107,30 @@ export async function isFirstOutbound(prospectId: string): Promise<boolean> {
   const { count } = await db().from("ai_messages").select("id", { count: "exact", head: true })
     .eq("prospect_id", prospectId).eq("sens", "sortant").in("statut", ["envoye", "delivre", "lu", "a_envoyer"]);
   return (count ?? 0) === 0;
+}
+
+
+// ───────── SMS (Africa's Talking) : même gouvernance que WhatsApp et l'e-mail ─────────
+export const STOP_SMS = "Répondez STOP pour vous désinscrire.";
+/** Prêt = secrets posés (dont le jeton de rappel qui permet d'honorer « STOP ») ET connecteur « sms » activé par la direction. */
+export async function smsDisponible(): Promise<{ ok: boolean; raison?: string }> {
+  if (!env("AT_USERNAME", false) || !env("AT_API_KEY", false) || !env("AT_CALLBACK_TOKEN", false)) return { ok: false, raison: "SMS non configuré (secrets Africa's Talking absents)" };
+  const { data } = await db().from("ai_connectors").select("statut").eq("code", "sms").maybeSingle();
+  return data?.statut === "actif" ? { ok: true } : { ok: false, raison: "Connecteur SMS non activé par la direction" };
+}
+
+export async function sendSms(p: Prospect, text: string): Promise<SendResult> {
+  if (p.opt_out) return { ok: false, statut: "echec", detail: "Prospect désinscrit : envoi interdit" };
+  const dispo = await smsDisponible(); if (!dispo.ok) return { ok: false, statut: "a_envoyer", detail: dispo.raison ?? "SMS indisponible" };
+  const to = normaliserMsisdn(p.phone_norm ?? p.telephone ?? p.whatsapp);
+  if (!to) return { ok: false, statut: "echec", detail: "Aucun numéro de téléphone exploitable" };
+  if (!dansHeuresSms(new Date())) return { ok: false, statut: "a_envoyer", detail: "Hors des heures autorisées (7 h–20 h) : le SMS partira à la prochaine heure ouvrée" };
+  const avecMention = text.endsWith(AI_DISCLOSURE), corps = avecMention ? text.slice(0, -AI_DISCLOSURE.length).trim() : text;
+  const message = construireSms(corps, [avecMention ? AI_DISCLOSURE : "", STOP_SMS].filter(Boolean).join(" "));
+  const { error: ue } = await db().rpc("ai_connector_usage", { p_code: "sms", p_agent: null, p_task: null, p_detail: { prospect: p.id } });
+  if (ue) return { ok: false, statut: "a_envoyer", detail: ue.message };   // plafond journalier : reste en file
+  try {
+    const r = await envoyerSms((u, i) => fetch(u, i), { username: env("AT_USERNAME"), apiKey: env("AT_API_KEY"), sender: env("AT_SENDER_ID", false) || undefined, sandbox: env("AT_SANDBOX", false) === "1" }, to, message);
+    return { ok: true, statut: "envoye", detail: "SMS envoyé" + (r.cout ? " (" + r.cout + ")" : ""), external_id: r.id || undefined };
+  } catch (e) { return { ok: false, statut: "echec", detail: e instanceof SmsError ? e.message : "Envoi SMS impossible" }; }
 }

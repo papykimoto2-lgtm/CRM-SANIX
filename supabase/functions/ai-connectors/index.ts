@@ -3,12 +3,19 @@
 //  POST JSON {action:"executer", demande_id}           direction : exécute UNE demande approuvée (atomique : une seule exécution possible)
 //  POST JSON {action:"verifier_paiement", transaction_id}   direction : interroge CinetPay et met le paiement à jour
 //  POST (notification CinetPay : cpm_trans_id)         sans JWT : le corps n'est jamais cru ; l'état est établi par interrogation directe de CinetPay
+//  POST JSON {action:"flush_alertes"}                  planificateur (x-cron-secret) ou direction : envoie les alertes en file (Telegram, Slack)
+//  POST JSON {action:"alerte_test"}                    direction : message de test sur les canaux actifs
+//  POST JSON {action:"mcp_decouvrir", code}            direction : liste les outils d'un serveur MCP déclaré (avec leurs indications de lecture seule)
+//  POST ?token=… (SMS entrant Africa's Talking)       jeton de rappel : une réponse « STOP » désinscrit le prospect
 // Déployer avec verify_jwt=false (le webhook n'a pas de JWT) : toutes les actions authentifiées passent par requireOperator + rôle direction.
 // Secrets Edge : CINETPAY_API_KEY, CINETPAY_SITE_ID (Mobile Money) ; GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET et Gmail connecté avec l'Agenda (Agenda). APP_URL facultatif.
-import { audit, cors, db, errMsg, HttpError, json, requireOperator } from "../_shared/core.ts";
+import { audit, cors, cronSecret, db, errMsg, HttpError, json, requireOperator, safeEqual } from "../_shared/core.ts";
 import { accessToken, GmailError } from "../_shared/gmail.ts";
 import { gmailDeps, store } from "../_shared/gmail_store.ts";
 import { AgendaError, agendaAutorise, creerEvenement } from "../_shared/agenda.ts";
+import { AlerteError, envoyerSlack, envoyerTelegram, formaterAlerte } from "../_shared/alertes.ts";
+import { decouvrirOutilsMcp, McpError } from "../_shared/mcp.ts";
+import { lireSmsEntrant } from "../_shared/sms_at.ts";
 import { type Cfg, CinetPayError, initierPaiement, nouvelleTransaction, TX_RE, verifierPaiement } from "../_shared/cinetpay.ts";
 
 const env = (n: string) => Deno.env.get(n) ?? "";
@@ -45,8 +52,16 @@ async function etat() {
   const agenda = { pret: !!acc && acc.status === "connecte" && agendaAutorise(acc.scopes), manque: !acc || acc.status !== "connecte" ? ["Connecter Gmail"] : !agendaAutorise(acc.scopes) ? ["Reconnecter Google avec l'Agenda"] : [] };
   const manque = ["CINETPAY_API_KEY", "CINETPAY_SITE_ID"].filter((n) => !env(n));
   const mm = { pret: manque.length === 0, manque, notify_url: base() + "/functions/v1/ai-connectors" };
+  const tg = { manque: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"].filter((n) => !env(n)) }, sl = { manque: ["SLACK_WEBHOOK_URL"].filter((n) => !env(n)) };
+  const sm = { manque: ["AT_USERNAME", "AT_API_KEY", "AT_CALLBACK_TOKEN"].filter((n) => !env(n)), rappel_url: base() + "/functions/v1/ai-connectors?token=<AT_CALLBACK_TOKEN>" };
+  const { data: serveurs } = await db().rpc("ai_mcp_serveurs_liste"), nbMcp = Array.isArray(serveurs) ? serveurs.length : 0;
+  const prets = { alertes_telegram: tg.manque.length === 0, alertes_slack: sl.manque.length === 0, sms: sm.manque.length === 0, mcp_generique: nbMcp > 0 };
+  const sync: Record<string, string | null> = {};
+  await Promise.all(Object.entries(prets).map(async ([code, pret]) => { const { data } = await db().rpc("ai_connector_sync_statut", { p_code: code, p_pret: pret }); sync[code] = (data as string) ?? null; }));
   const [a, m] = await Promise.all([db().rpc("ai_connector_sync_statut", { p_code: "google_calendar", p_pret: agenda.pret }), db().rpc("ai_connector_sync_statut", { p_code: "mobile_money", p_pret: mm.pret })]);
-  return { google_calendar: { ...agenda, statut: a.data ?? null }, mobile_money: { ...mm, statut: m.data ?? null } };
+  return { google_calendar: { ...agenda, statut: a.data ?? null }, mobile_money: { ...mm, statut: m.data ?? null },
+    alertes_telegram: { pret: prets.alertes_telegram, manque: tg.manque, statut: sync.alertes_telegram }, alertes_slack: { pret: prets.alertes_slack, manque: sl.manque, statut: sync.alertes_slack },
+    sms: { pret: prets.sms, manque: sm.manque, rappel_url: sm.rappel_url, statut: sync.sms }, mcp_generique: { pret: prets.mcp_generique, manque: nbMcp ? [] : ["Déclarer un serveur MCP"], statut: sync.mcp_generique } };
 }
 
 async function executer(demandeId: string) {
@@ -77,6 +92,43 @@ async function executer(demandeId: string) {
   }
 }
 
+const appUrl = () => (env("APP_URL") || "https://crm-sanix.vercel.app").replace(/\/$/, "");
+/** Envoie le texte sur un canal ; les secrets viennent de l'environnement Edge, jamais de la base. */
+async function pousser(canal: string, texte: string): Promise<void> {
+  if (canal === "telegram") return await envoyerTelegram(f, { token: env("TELEGRAM_BOT_TOKEN"), chatId: env("TELEGRAM_CHAT_ID") }, texte);
+  if (canal === "slack") return await envoyerSlack(f, env("SLACK_WEBHOOK_URL"), texte);
+  throw new AlerteError("Canal inconnu");
+}
+async function flushAlertes(): Promise<{ envoyees: number; echecs: number }> {
+  const { data, error } = await db().rpc("ai_alertes_reserver", { p_n: 10 });
+  if (error) throw new Error(error.message);
+  let envoyees = 0, echecs = 0;
+  for (const a of (data ?? []) as { id: number; canal: string; texte: string }[]) {
+    try { await pousser(a.canal, formaterAlerte(a.texte, appUrl())); await db().rpc("ai_alerte_resultat", { p_id: a.id, p_ok: true }); envoyees++; }
+    catch (e) { echecs++; await db().rpc("ai_alerte_resultat", { p_id: a.id, p_ok: false, p_detail: e instanceof AlerteError ? e.message : "Envoi impossible" }); }
+  }
+  return { envoyees, echecs };
+}
+async function testAlerte(): Promise<Record<string, string>> {
+  const { data } = await db().from("ai_connectors").select("code, statut").in("code", ["alertes_telegram", "alertes_slack"]);
+  const out: Record<string, string> = {};
+  for (const c of (data ?? []) as { code: string; statut: string }[]) {
+    const canal = c.code.slice(8); if (c.statut !== "actif") { out[canal] = "non activé"; continue; }
+    try { await pousser(canal, formaterAlerte("✅ Test des alertes SANIX : si vous lisez ce message, le canal fonctionne.", appUrl())); out[canal] = "envoyé"; }
+    catch (e) { out[canal] = e instanceof AlerteError ? e.message : "échec"; }
+  }
+  return out;
+}
+
+/** SMS entrant (Africa's Talking) : authentifié par le jeton de rappel ; l'enregistrement du message déclenche la désinscription si le texte est « STOP ». */
+async function smsEntrant(req: Request, raw: string): Promise<Response> {
+  const attendu = env("AT_CALLBACK_TOKEN"), recu = new URL(req.url).searchParams.get("token") ?? "";
+  if (!attendu || !safeEqual(recu, attendu)) return new Response("Non autorisé", { status: 401 });
+  const m = lireSmsEntrant(raw);
+  if (m) { const { error } = await db().rpc("ai_sms_entrant", { p_phone: m.from, p_texte: m.text, p_ext_id: m.id }); if (error) console.error("ai-connectors sms", error.message); }
+  return new Response("OK", { status: 200 });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   if (req.method !== "POST") return json(req, { error: "Méthode non autorisée" }, 405);
@@ -84,11 +136,22 @@ Deno.serve(async (req) => {
     const raw = await req.text();
     if (raw.length > 20_000) throw new HttpError(413, "Requête trop volumineuse");
     if (raw.includes("cpm_trans_id")) return await webhook(raw);
+    if (new URL(req.url).searchParams.has("token") && /(^|&)from=/.test(raw)) return await smsEntrant(req, raw);
+    const cronOk = !!req.headers.get("x-cron-secret") && safeEqual(req.headers.get("x-cron-secret") ?? "", await cronSecret());
+    if (cronOk) { const b = (() => { try { return JSON.parse(raw); } catch { return {}; } })() as Record<string, unknown>; if (b.action === "flush_alertes") return json(req, { ok: true, ...(await flushAlertes()) }, 200); throw new HttpError(400, "Action inconnue"); }
     const op = await requireOperator(req);
     if (op.role !== "direction" && op.role !== "admin") throw new HttpError(403, "Réservé à la direction");
     const body = (() => { try { return JSON.parse(raw); } catch { return {}; } })() as Record<string, unknown>;
     const action = String(body.action ?? "");
     if (action === "status") return json(req, await etat(), 200);
+    if (action === "flush_alertes") return json(req, { ok: true, ...(await flushAlertes()) }, 200);
+    if (action === "alerte_test") return json(req, await testAlerte(), 200);
+    if (action === "mcp_decouvrir") {
+      const code = String(body.code ?? ""); const { data: liste } = await db().rpc("ai_mcp_serveurs_liste");
+      const srv = ((liste ?? []) as { code: string; url: string; secret_nom: string | null }[]).find((x) => x.code === code); if (!srv) throw new HttpError(404, "Serveur introuvable");
+      try { return json(req, { outils: await decouvrirOutilsMcp(f, { url: srv.url, token: srv.secret_nom ? env(srv.secret_nom) || null : null }) }, 200); }
+      catch (e) { throw new HttpError(502, e instanceof McpError ? e.message : "Serveur MCP injoignable"); }
+    }
     if (action === "executer") {
       const id = String(body.demande_id ?? ""); if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(400, "demande_id invalide");
       return json(req, await executer(id), 200);
