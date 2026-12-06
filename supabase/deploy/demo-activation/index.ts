@@ -33,6 +33,15 @@ function db() {
   });
   return _db;
 }
+async function requireOperator(req) {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) throw new HttpError(401, "Authentification requise");
+  const { data, error } = await db().auth.getUser(token);
+  if (error || !data.user) throw new HttpError(401, "Session invalide");
+  const { data: op } = await db().from("ai_operators").select("user_id, nom, role, remise_max_pct").eq("user_id", data.user.id).eq("actif", true).maybeSingle();
+  if (!op) throw new HttpError(403, "Acc\xE8s r\xE9serv\xE9 aux op\xE9rateurs commerciaux");
+  return op;
+}
 var HttpError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -491,6 +500,29 @@ async function envoyer(canal, dest, code, nomLogiciel) {
   const auth = Deno.env.get("DEMO_WA_AUTH") === "1";
   await sendTemplate(deps, { user_id: null, nom: "Activation d\xE9mo" }, { to: dest, template: Deno.env.get("DEMO_WA_TEMPLATE") || "code_activation_demo", lang: Deno.env.get("DEMO_WA_LANG") || "fr", params: auth ? [code] : [code, nomLogiciel], ...auth ? { buttonCode: code } : {}, preview, consent: true, allowRepeat: true });
 }
+var BASE = () => (Deno.env.get("DEMO_BASE_URL") || "https://crm-sanix.vercel.app").replace(/\/$/, "");
+var ESC = (v) => v.replace(/[<>&"]/g, "");
+var PUBLIC_REF = /^[a-f0-9-]{16,64}$/;
+async function alerter(nom, ent, logiciel, canal, contact) {
+  const mail = Deno.env.get("DEMO_NOTIF_EMAIL") ?? "", wa = normPhone(Deno.env.get("DEMO_NOTIF_WHATSAPP") ?? "");
+  const qui = nom || ent || "Un prospect";
+  if (validEmail(mail)) {
+    try {
+      const html = `<p><b>${ESC(qui)}</b>${ent && nom ? ` (${ESC(ent)})` : ""} vient de cr\xE9er un compte d\xE9mo <b>${ESC(logiciel)}</b>.</p><p>Contact (${canal === "email" ? "e-mail" : "WhatsApp"}) : <b>${ESC(contact)}</b></p><p>\xC0 activer : ouvrez le CRM \u2192 Campagnes &amp; D\xE9mos \u2192 D\xE9mos \u2192 \xAB Comptes d\xE9mo \xBB, puis cliquez sur \xAB Activer \xBB.</p><p><a href="${BASE()}">${BASE()}</a></p>`;
+      await sendSystemMail(await gmailDeps(), { to: mail, subject: `Nouveau compte d\xE9mo \xE0 activer : ${logiciel}`, html, from_name: "SANIX CRM" });
+    } catch (e) {
+      console.error("demo-activation alerte e-mail", errMsg(e));
+    }
+  }
+  const tpl = Deno.env.get("DEMO_NOTIF_WA_TEMPLATE");
+  if (wa && tpl) {
+    try {
+      await sendTemplate(deps, { user_id: null, nom: "Alerte d\xE9mo" }, { to: wa, template: tpl, lang: Deno.env.get("DEMO_WA_LANG") || "fr", params: [qui, logiciel], preview: `${qui} a cr\xE9\xE9 un compte d\xE9mo ${logiciel} : \xE0 activer dans le CRM.`, consent: true, allowRepeat: true });
+    } catch (e) {
+      console.error("demo-activation alerte WhatsApp", errMsg(e));
+    }
+  }
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   if (req.method !== "POST") return json(req, { error: "M\xE9thode non autoris\xE9e" }, 405);
@@ -503,9 +535,60 @@ Deno.serve(async (req) => {
     } catch {
       throw new HttpError(400, "JSON invalide");
     }
-    const action = String(b.action ?? ""), logiciel = propre(b.logiciel, 61), erpRef = propre(b.erp_ref, 120);
-    await authentifier(req, logiciel);
+    const action = String(b.action ?? "");
+    if (action === "approuver") {
+      await requireOperator(req);
+      const id = propre(b.id, 40);
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(400, "Compte invalide");
+      const code = code6(), { data: cur } = await db().from("crm_demo_comptes").select("logiciel, erp_ref").eq("id", id).maybeSingle();
+      if (!cur) throw new HttpError(404, "Compte d\xE9mo introuvable");
+      const { data, error } = await db().rpc("crm_demo_approuver", { p_id: id, p_code_hash: await hmac(await sel(), `${cur.logiciel}|${cur.erp_ref}|${code}`), p_ttl_min: 1440 });
+      if (error) {
+        if (error.code === "P0409") throw new HttpError(409, "Compte d\xE9j\xE0 activ\xE9");
+        throw error;
+      }
+      const c = data[0];
+      const lien = `${BASE()}/demo/${c.logiciel}.html?a=${c.erp_ref}.${code}`;
+      const message = `Bonjour${c.nom ? " " + c.nom : ""}, votre compte d\xE9mo ${c.logiciel} est valid\xE9. Activez-le ici : ${lien} (code : ${code}, valable 24 h). SANIX AFRICA`;
+      let envoye = false;
+      if (b.envoi === "auto") {
+        try {
+          if (c.canal === "email" && c.email) {
+            const html = `<p>Bonjour${c.nom ? " " + ESC(c.nom) : ""},</p><p>Votre compte d\xE9mo <b>${ESC(c.logiciel)}</b> est valid\xE9.</p><p><a href="${lien}" style="background:#0e7490;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">Activer ma d\xE9mo</a></p><p>Ou saisissez ce code : <b style="font-size:24px;letter-spacing:5px">${code}</b> (valable 24 h).</p><p>SANIX AFRICA</p>`;
+            await sendSystemMail(await gmailDeps(), { to: c.email, subject: `Votre d\xE9mo est valid\xE9e \u2014 code ${code}`, html, from_name: "SANIX AFRICA" });
+          } else if (c.telephone) await envoyer("whatsapp", c.telephone, code, c.logiciel);
+          else throw new HttpError(400, "Aucun contact pour ce canal");
+          envoye = true;
+        } catch (e) {
+          if (e instanceof HttpError) throw e;
+          throw new HttpError(502, "Envoi automatique impossible : " + (e instanceof GmailError || e instanceof WaError ? e.message : "erreur") + ". Utilisez \xAB Envoyer moi-m\xEAme \xBB.");
+        }
+      }
+      const wa_url = c.telephone ? `https://wa.me/${c.telephone}?text=${encodeURIComponent(message)}` : null;
+      const mail_url = c.email ? `mailto:${c.email}?subject=${encodeURIComponent("Votre d\xE9mo " + c.logiciel + " est valid\xE9e")}&body=${encodeURIComponent(message)}` : null;
+      return json(req, { ok: true, code, lien, message, envoye, canal: c.canal, wa_url, mail_url });
+    }
+    const logiciel = propre(b.logiciel, 61), erpRef = propre(b.erp_ref, 120);
+    const sansCle = !req.headers.get("x-demo-key") && ["demander", "activate", "status"].includes(action);
+    if (sansCle) {
+      if (!SLUG.test(logiciel) || !PUBLIC_REF.test(erpRef)) throw new HttpError(400, "Logiciel ou session invalide");
+    } else await authentifier(req, logiciel);
     if (!erpRef) throw new HttpError(400, "erp_ref requis (identifiant du compte c\xF4t\xE9 ERP)");
+    if (action === "demander") {
+      const email = propre(b.email, 254).toLowerCase(), tel = normPhone(b.telephone);
+      const canal = b.canal === "email" ? "email" : "whatsapp";
+      if (canal === "email" && !validEmail(email)) throw new HttpError(400, "E-mail valide requis");
+      if (canal === "whatsapp" && !tel) throw new HttpError(400, "Num\xE9ro WhatsApp valide requis");
+      const nom = propre(b.nom, 200), ent = propre(b.entreprise, 200);
+      const { data, error } = await db().rpc("crm_demo_demander", { p_logiciel: logiciel, p_erp_ref: erpRef, p_nom: nom || null, p_entreprise: ent || null, p_email: validEmail(email) ? email : null, p_telephone: tel || null, p_canal: canal });
+      if (error) {
+        if (error.code === "P0429") throw new HttpError(429, error.message);
+        throw error;
+      }
+      const c = data[0];
+      if (c.nouveau) await alerter(nom, ent, propre(b.logiciel_nom, 80) || logiciel, canal, canal === "email" ? email : tel);
+      return json(req, { ok: true, statut: c.statut });
+    }
     if (action === "status") {
       const { data, error } = await db().rpc("crm_demo_etat", { p_logiciel: logiciel, p_erp_ref: erpRef });
       if (error) throw error;

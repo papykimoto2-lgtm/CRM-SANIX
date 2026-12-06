@@ -1,4 +1,4 @@
-// SANIX CRM Pro : barrière d'inscription des démos publiques (code par WhatsApp/e-mail) + passerelle api/demo-activation. node demo_barriere_test.js
+// SANIX CRM Pro : barrière des démos publiques (demande → validation manuelle → code ou lien) + passerelle api/demo-activation. node demo_barriere_test.js
 const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  ✓ " + m); };
@@ -7,8 +7,10 @@ const racine = path.join(__dirname, "..");
 const appels = []; let crm;
 function fauxCrm() { return new Promise((res) => { crm = http.createServer((req, rep) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
   const j = JSON.parse(b || "{}"); appels.push({ cle: req.headers["x-demo-key"], j }); rep.setHeader("content-type", "application/json");
-  if (j.action === "register") return rep.end(JSON.stringify({ ok: true, statut: "code_envoye", canal: j.canal, expire_min: 15 }));
+  if (j.action === "demander") return rep.end(JSON.stringify({ ok: true, statut: "en_attente" }));
   if (j.code === "123456") return rep.end(JSON.stringify({ ok: true, statut: "active" }));
+  if (j.code === "999999") { rep.statusCode = 400; return rep.end(JSON.stringify({ ok: false, erreur: "expire" })); }
+  if (j.code === "555555") { rep.statusCode = 400; return rep.end(JSON.stringify({ ok: false, erreur: "en_attente" })); }
   rep.statusCode = 400; rep.end(JSON.stringify({ ok: false, erreur: "code_invalide", restants: 4 })); }); }).listen(0, () => res(crm.address().port)); }); }
 (async () => {
   const port = await fauxCrm(), browser = await chromium.launch();
@@ -26,32 +28,44 @@ function fauxCrm() { return new Promise((res) => { crm = http.createServer((req,
   try {
     const ctx = await browser.newContext(), page = await ctx.newPage(), errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    console.log("▶ clé absente : démo ouverte, aucune barrière");
-    delete process.env.DEMO_KEY_HOTELSUITE_ERP;
+    console.log("▶ barrière coupée (DEMO_GATE_OFF=1) : démo ouverte");
+    process.env.DEMO_GATE_OFF = "1";
     await page.goto(url); await page.waitForTimeout(500);
-    ok((await page.locator("#gate").count()) === 0, "pas de barrière sans clé configurée");
-    console.log("▶ clé configurée : barrière, code, activation");
-    process.env.DEMO_KEY_HOTELSUITE_ERP = "sdk_" + "b".repeat(64);
+    ok((await page.locator("#gate").count()) === 0, "pas de barrière quand elle est coupée");
+    delete process.env.DEMO_GATE_OFF;
+    console.log("▶ demande d'accès puis saisie du code reçu");
     await page.goto(url); await page.waitForTimeout(600);
-    ok(await page.locator("#gate").isVisible(), "barrière affichée");
+    ok(await page.locator("#gate").isVisible(), "barrière affichée sans aucune clé à configurer");
     await page.locator("#g-b").click(); await page.waitForTimeout(150);
     ok((await page.locator("#g-m").innerText()).includes("numéro"), "contact obligatoire");
     ok((await page.locator("#g-c").inputValue()) === "whatsapp", "canal par défaut : WhatsApp");
     await page.fill("#g-n", "Awa Koné"); await page.fill("#g-v", "07 79 18 10 75"); await page.locator("#g-b").click(); await page.waitForTimeout(500);
-    const r = appels.find((a) => a.j.action === "register");
-    ok(r && r.cle === "sdk_" + "b".repeat(64) && r.j.logiciel === "hotelsuite-erp" && r.j.telephone === "2250779181075" && r.j.canal === "whatsapp", "inscription relayée au CRM avec la clé du logiciel et le numéro normalisé (225…)");
+    const r = appels.find((a) => a.j.action === "demander");
+    ok(r && !r.cle && r.j.logiciel === "hotelsuite-erp" && r.j.telephone === "2250779181075" && r.j.canal === "whatsapp", "demande relayée au CRM sans clé, numéro normalisé (225…)");
     ok(/^[a-f0-9-]{16,64}$/.test(r.j.erp_ref), "identifiant de compte anonyme généré par le navigateur");
-    ok(await page.locator("#g-x").isVisible(), "saisie du code affichée");
+    ok(await page.locator("#g-x").isVisible() && (await page.locator("#g-i").innerText()).includes("Demande reçue"), "demande reçue : saisie du code affichée");
+    await page.fill("#g-x", "555555"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
+    ok((await page.locator("#g-m").innerText()).includes("pas encore validé"), "code avant validation : message d'attente");
     await page.fill("#g-x", "000000"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
     ok((await page.locator("#g-m").innerText()).includes("incorrect"), "mauvais code refusé");
     await page.fill("#g-x", "123456"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
     ok((await page.locator("#gate").count()) === 0, "bon code : démo débloquée");
     await page.reload(); await page.waitForTimeout(500);
     ok((await page.locator("#gate").count()) === 0, "après rechargement : pas de nouvelle barrière");
+    console.log("▶ lien d'activation reçu par le prospect");
+    const ctx2 = await browser.newContext(), p2 = await ctx2.newPage(); const ref = "a1b2c3d4-e5f6-4789-8abc-0123456789ab";
+    await p2.goto(url + "?a=" + ref + ".123456"); await p2.waitForTimeout(700);
+    ok((await p2.locator("#gate").count()) === 0 && !p2.url().includes("a="), "lien valide : activation automatique et adresse nettoyée");
+    const act = appels.filter((a) => a.j.action === "activate" && a.j.erp_ref === ref);
+    ok(act.length === 1 && act[0].j.code === "123456", "le lien active la session indiquée dans le lien");
+    const ctx3 = await browser.newContext(), p3 = await ctx3.newPage();
+    await p3.goto(url + "?a=" + ref + ".999999"); await p3.waitForTimeout(700);
+    ok(await p3.locator("#gate").isVisible() && (await p3.locator("#g-m").innerText()).includes("expiré"), "lien expiré : barrière avec message");
+    await ctx2.close(); await ctx3.close();
     console.log("▶ passerelle");
-    const direct = await page.evaluate(async (b) => { const x = await fetch("/api/demo-activation", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: JSON.stringify(b) }); return x.status; }, { action: "register", logiciel: "inconnu-erp", compte: "a".repeat(20) });
-    ok(direct === 404, "logiciel sans clé : refusé");
-    const mauvais = await page.evaluate(async () => (await fetch("/api/demo-activation", { method: "POST", body: JSON.stringify({ action: "register", logiciel: "hotelsuite-erp", compte: "../../x" }) })).status);
+    const ancien = await page.evaluate(async () => (await fetch("/api/demo-activation", { method: "POST", body: JSON.stringify({ action: "register", logiciel: "hotelsuite-erp", compte: "a".repeat(20) }) })).status);
+    ok(ancien === 400, "action inconnue (ancien envoi automatique) : refusée");
+    const mauvais = await page.evaluate(async () => (await fetch("/api/demo-activation", { method: "POST", body: JSON.stringify({ action: "demander", logiciel: "hotelsuite-erp", compte: "../../x" }) })).status);
     ok(mauvais === 400, "identifiant de session invalide : refusé");
     ok(!/sdk_/.test(await page.content()), "la clé n'apparaît jamais dans la page");
     ok(errors.length === 0, "aucune erreur JavaScript (" + errors.join("; ") + ")");
