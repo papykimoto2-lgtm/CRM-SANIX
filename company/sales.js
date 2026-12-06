@@ -22,8 +22,8 @@ const PHASES = [
 const LABEL = Object.fromEntries(STAGES);
 const money = n => `${num(n)} FCFA`;
 const PAGE=50, MAX_ROWS=1000;   // affichage par pages de 50 ; la base est lue jusqu'à 1 000 prospects
-let relanceAuto=null, prospects=[], products=[], offers=[], messages=[], mails=[], mailsErreur="", lectureReponses=null, operators=[], crmOrders=[], crmConfig=null, crmOrdersError="", selected=null, filter={q:"",stage:"",owner:"",canal:"",offre:"",relance:""}, shown=PAGE, vue="prospects";
-const VUES=[["pilotage","📊 Pilotage"],["pipeline","🧭 Pipeline"],["prospects","👥 Prospects"],["rdv","📅 Rendez-vous"],["offres","📄 Offres"],["conversations","💬 Conversations"],["relances","🔔 Relances"]];
+let relanceAuto=null, prospects=[], products=[], offers=[], messages=[], mails=[], mailsErreur="", lectureReponses=null, operators=[], crmOrders=[], crmConfig=null, crmOrdersError="", immoLeads=[], immoErreur="", immoFiltre={type:"",statut:"",q:""}, selected=null, filter={q:"",stage:"",owner:"",canal:"",offre:"",relance:""}, shown=PAGE, vue="prospects";
+const VUES=[["pilotage","📊 Pilotage"],["pipeline","🧭 Pipeline"],["prospects","👥 Prospects"],["rdv","📅 Rendez-vous"],["offres","📄 Offres"],["conversations","💬 Conversations"],["relances","🔔 Relances"],["immo","🏠 Leads immo"]];
 const RDV_STAGES=["rdv_propose","rdv_confirme","demo_realisee"];
 const CLOSED=["perdu","en_veille","marche_gagne","deploiement","client_fidelise"];
 // Pondérations identiques au tableau de bord financier serveur SANIX AI.
@@ -344,12 +344,54 @@ function vuePilotage(){
   return raw(out);
 }
 
+/** Leads immobiliers (acheteurs de maisons) : revue par la direction. Particulier sans opt-in = fiche anonymisée. */
+const IMMO_TYPE={particulier:"Particulier",groupe:"Groupe",employeur:"Employeur"}, IMMO_ST={a_revoir:["À revoir","#F59E0B"],retenu:["Retenu","#22C55E"],rejete:["Rejeté","#94a3b8"]};
+async function loadImmo(){
+  immoErreur="";
+  try{ immoLeads=(await q(S.sb.from("immo_leads").select("id,type,nom,organisation,fonction,ville,commune,telephone,email,signal_achat,type_bien,budget_estime,nb_unites,score,priorite,source_url,base_legale,statut_revue,notes,created_at").order("score",{ascending:false}).limit(1000)))??[]; }
+  catch(e){ immoLeads=[]; immoErreur=e.message; }
+}
+const immoLignes=()=>immoLeads.filter(l=>(!immoFiltre.type||l.type===immoFiltre.type)&&(!immoFiltre.statut||l.statut_revue===immoFiltre.statut)&&(!immoFiltre.q||[l.nom,l.organisation,l.commune,l.ville,l.signal_achat].join(" ").toLowerCase().includes(immoFiltre.q.toLowerCase())));
+const lienSource=u=>/^https:\/\//.test(u??"")?html`<a href="${u}" target="_blank" rel="noopener noreferrer">source</a>`:"—";
+function vueImmo(){
+  if(immoErreur) return html`<div class="card muted">Leads immobiliers indisponibles (réservés à la direction) : ${immoErreur}</div>`;
+  const rows=immoLignes(), nb=k=>immoLeads.filter(l=>l.statut_revue===k).length;
+  return html`<div class="grid g4" style="margin-bottom:10px">
+      <div class="card kpi"><b>${immoLeads.length}</b><span>Leads enregistrés</span></div>
+      <div class="card kpi"><b>${nb("a_revoir")}</b><span>À revoir</span></div>
+      <div class="card kpi"><b>${nb("retenu")}</b><span>Retenus</span></div>
+      <div class="card kpi"><b>${immoLeads.filter(l=>l.type==="particulier"&&!l.nom).length}</b><span>Particuliers anonymisés</span></div>
+    </div>
+    <div class="actions" style="margin-bottom:10px">
+      <input id="immo-q" type="search" placeholder="Nom, commune, signal…" value="${immoFiltre.q}" aria-label="Rechercher un lead">
+      <select id="immo-type" aria-label="Type"><option value="">Tous types</option>${Object.entries(IMMO_TYPE).map(([k,l])=>html`<option value="${k}" ${immoFiltre.type===k?"selected":""}>${l}</option>`)}</select>
+      <select id="immo-statut" aria-label="Statut"><option value="">Tous statuts</option>${Object.entries(IMMO_ST).map(([k,[l]])=>html`<option value="${k}" ${immoFiltre.statut===k?"selected":""}>${l}</option>`)}</select>
+      <button class="btn" type="button" data-act="sales-immo-csv">⬇ Export Excel (CSV)</button>
+    </div>
+    <div class="tablewrap"><table><thead><tr><th>Score</th><th>Type</th><th>Lead</th><th>Zone</th><th>Signal d'achat</th><th>Bien</th><th>Source</th><th>Revue</th></tr></thead><tbody>
+    ${rows.map(l=>html`<tr>
+      <td><b>${l.score}</b> <span class="small muted">${l.priorite}</span></td><td>${IMMO_TYPE[l.type]}</td>
+      <td>${l.organisation||l.nom||html`<i class="muted">Anonyme (sans opt-in)</i>`}${l.fonction?html`<div class="small muted">${l.fonction}</div>`:""}${l.telephone||l.email?html`<div class="small">${l.telephone??""} ${l.email??""}</div>`:""}</td>
+      <td>${[l.commune,l.ville].filter(Boolean).join(", ")||"—"}</td>
+      <td>${l.signal_achat}</td><td>${l.type_bien}${l.nb_unites>1?` × ${l.nb_unites}`:""}${l.budget_estime?html`<div class="small muted">${money(l.budget_estime)}</div>`:""}</td>
+      <td>${lienSource(l.source_url)}</td>
+      <td>${pill(IMMO_ST[l.statut_revue][0],IMMO_ST[l.statut_revue][1])}<div class="actions" style="margin-top:4px"><button class="btn sm" type="button" data-act="sales-immo-statut" data-id="${l.id}" data-st="retenu">✔</button><button class="btn sm" type="button" data-act="sales-immo-statut" data-id="${l.id}" data-st="rejete">✖</button></div></td></tr>`)||""}
+    ${rows.length?"":html`<tr><td colspan="8" class="muted">Aucun lead. Donne un ordre à IA IMMO BUYER HUNTER pour lancer une recherche.</td></tr>`}
+    </tbody></table></div>`;
+}
+const csvCell=v=>{ let t=String(v??"").replace(/\r?\n/g," "); if(/^[=+\-@\t]/.test(t)) t="'"+t; return `"${t.replace(/"/g,'""')}"`; };
+function exportImmoCsv(){
+  const cols=["score","priorite","type","nom","organisation","fonction","commune","ville","telephone","email","signal_achat","type_bien","nb_unites","budget_estime","base_legale","source_url","statut_revue","notes"];
+  const csv="\ufeff"+[cols.join(";")].concat(immoLignes().map(l=>cols.map(c=>csvCell(l[c])).join(";"))).join("\r\n");
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"})); a.download=`leads_immo_${new Date().toISOString().slice(0,10)}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
 export function renderSales(main) {
   const total=prospects.length, capped=total>=MAX_ROWS, qualified=prospects.filter(p=>(p.score??0)>=60).length;
   const active=prospects.filter(p=>!CLOSED.includes(p.stage)).length;
   const potential=prospects.reduce((s,p)=>s+Number(p.potentiel_fcfa||0),0);
-  const compte={pilotage:null,pipeline:active,prospects:total,rdv:prospects.filter(p=>RDV_STAGES.includes(p.stage)).length,offres:offers.length,conversations:null,relances:null};
-  const corps={pilotage:vuePilotage,pipeline:vuePipeline,prospects:vueProspects,rdv:vueRdv,offres:vueOffres,conversations:vueConversations,relances:vueRelances}[vue]();
+  const compte={pilotage:null,pipeline:active,prospects:total,rdv:prospects.filter(p=>RDV_STAGES.includes(p.stage)).length,offres:offers.length,conversations:null,relances:null,immo:immoLeads.length||null};
+  const corps={pilotage:vuePilotage,pipeline:vuePipeline,prospects:vueProspects,rdv:vueRdv,offres:vueOffres,conversations:vueConversations,relances:vueRelances,immo:vueImmo}[vue]();
   main.innerHTML=html`<section class="panel">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
       <div><h2>Direction commerciale</h2><p class="sub">Prospects, pipeline, qualification IA, historique et rattachement aux fiches clients SANIX CRM.</p></div>
@@ -369,6 +411,9 @@ export function renderSales(main) {
   const sq=$("#sales-q"); if(sq) sq.oninput=e=>{filter.q=e.target.value;shown=PAGE;renderSales(main);restoreQ();};
   const ss=$("#sales-stage"); if(ss) ss.onchange=e=>{filter.stage=e.target.value;shown=PAGE;renderSales(main);};
   const so=$("#sales-offre"); if(so) so.onchange=e=>{filter.offre=e.target.value;renderSales(main);};
+  const iq=$("#immo-q"); if(iq) iq.oninput=e=>{immoFiltre.q=e.target.value;renderSales(main);const n=$("#immo-q");n.focus();n.setSelectionRange(n.value.length,n.value.length);};
+  const it=$("#immo-type"); if(it) it.onchange=e=>{immoFiltre.type=e.target.value;renderSales(main);};
+  const is=$("#immo-statut"); if(is) is.onchange=e=>{immoFiltre.statut=e.target.value;renderSales(main);};
   const sr=$("#sales-relance"); if(sr) sr.onchange=e=>{filter.relance=e.target.value;renderSales(main);};
   const sc=$("#sales-canal"); if(sc) sc.onchange=e=>{filter.canal=e.target.value;renderSales(main);};
   const ownerSel=$("#sales-owner"); if(ownerSel) ownerSel.onchange=e=>{filter.owner=e.target.value;shown=PAGE;renderSales(main);};
@@ -527,6 +572,12 @@ export async function salesAction(el) {
     }catch(e){ toast(e.message,"bad"); el.disabled=false; el.textContent=txt; }
     return;
   }
+  if(el.dataset.act==="sales-immo-csv") return exportImmoCsv();
+  if(el.dataset.act==="sales-immo-statut"){
+    if(!["retenu","rejete"].includes(el.dataset.st)) return;
+    try{ await q(S.sb.from("immo_leads").update({statut_revue:el.dataset.st}).eq("id",id)); const l=immoLeads.find(x=>x.id===id); if(l) l.statut_revue=el.dataset.st; renderSales($("#main")); }catch(e){ toast(e.message,"bad"); }
+    return;
+  }
   if(el.dataset.act==="sales-new") return newProspectForm();
   if(el.dataset.act==="sales-open") return openProspect(id);
   if(el.dataset.act==="sales-conv") return ouvrirConversation(el.dataset.cle);
@@ -543,6 +594,7 @@ export async function salesAction(el) {
     vue=VUES.some(v=>v[0]===el.dataset.vue)?el.dataset.vue:"prospects"; shown=PAGE;
     if(vue==="conversations"){ try{ await loadMessages(); }catch(err){ toast(err.message,"bad"); } }
     if(vue==="relances") await loadRelances();
+    if(vue==="immo") await loadImmo();
     renderSales($("#main")); return;
   }
   if(el.dataset.act==="sales-qualify"||el.dataset.act==="sales-contact"){

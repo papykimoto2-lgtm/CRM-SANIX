@@ -102,6 +102,14 @@ const DEFS: Record<string, { description: string; props: Props }> = {
     entreprise: S(), secteur: S(), ville: S(), commune: nul("string"), telephone: nul("string"),
     email: nul("string"), site_web: nul("string"), decideur: nul("string"), decideur_fonction: nul("string"),
     source_url: S(), besoins_detectes: { type: "array", items: { type: "string" } }, produit_recommande: S() } },
+  create_lead_immo: { description: "Enregistre un acheteur potentiel de maison (liste immobilière, distincte des prospects logiciels). Source = page lue avec Firecrawl. Particulier sans opt-in : ne renseigne ni nom ni coordonnées (fiche anonymisée : signal et zone seulement). Critères : solvabilité 0-30, urgence 0-25, décideur 0-20, taille 0-15, fiabilité 0-10, justifiés par des faits lus.", props: {
+    type: S({ enum: ["particulier", "groupe", "employeur"] }), nom: nul("string"), organisation: nul("string"), fonction: nul("string"),
+    ville: nul("string"), commune: nul("string"), telephone: nul("string"), email: nul("string"),
+    signal_achat: S({ description: "Fait observé dans la page lue qui indique un projet d'achat" }),
+    type_bien: S({ enum: ["individuel", "groupe", "lot", "indifferent"] }), budget_estime_fcfa: nul("integer"), nb_unites: nul("integer"),
+    crit_solvabilite: { type: "integer" }, crit_urgence: { type: "integer" }, crit_decideur: { type: "integer" }, crit_taille: { type: "integer" }, crit_fiabilite: { type: "integer" },
+    source_url: S(), base_legale: S({ enum: ["opt_in", "interet_legitime_b2b", "public_professionnel"] }) } },
+  lister_leads_immo: { description: "Liste les leads immobiliers déjà enregistrés (anti-doublons). Filtres : commune, type. Sans coordonnées.", props: { commune: nul("string"), type: nul("string"), limite: { type: "integer" } } },
 };
 export const CRM_TOOL_NAMES = Object.keys(DEFS);
 
@@ -155,6 +163,32 @@ export async function runCrmTool(ctx: CrmCtx, name: string, raw: Record<string, 
   const pid = "prospect_id" in DEFS[name].props ? assertScope(ctx, input.prospect_id) : "";
 
   switch (name) {
+    case "lister_leads_immo": {
+      let q = db().from("immo_leads").select("id, type, organisation, commune, ville, type_bien, nb_unites, score, statut_revue, source_url");
+      if (input.commune) q = q.ilike("commune", `%${String(input.commune).replace(/[%,()]/g, "")}%`);
+      if (input.type) q = q.eq("type", String(input.type));
+      const { data, error } = await q.order("created_at", { ascending: false }).limit(Math.max(1, Math.min(100, Math.round(Number(input.limite) || 30))));
+      if (error) throw new Error(error.message);
+      return data;
+    }
+    case "create_lead_immo": {
+      const sourceUrl = canonicalHttpsUrl(input.source_url);
+      if (!sourceUrl || !ctx.verifiedSourceUrls?.has(sourceUrl)) {
+        throw new Error("Création refusée : cette URL n'a pas été lue avec Firecrawl pendant cette mission. Appelle firecrawl_scrape sur la page réelle, puis utilise exactement son source_url ou final_url.");
+      }
+      if (ctx.created >= ctx.createCap) return { info: `Plafond de ${ctx.createCap} leads atteint pour cette exécution : arrête et rapporte.` };
+      const { data, error } = await db().rpc("immo_lead_creer", { p: {
+        type: input.type, nom: input.nom, organisation: input.organisation, fonction: input.fonction, ville: input.ville, commune: input.commune,
+        telephone: input.telephone, email: input.email, signal_achat: input.signal_achat, type_bien: input.type_bien,
+        budget_estime: input.budget_estime_fcfa, nb_unites: input.nb_unites, crit_solvabilite: clamp(input.crit_solvabilite, 30),
+        crit_urgence: clamp(input.crit_urgence, 25), crit_decideur: clamp(input.crit_decideur, 20), crit_taille: clamp(input.crit_taille, 15),
+        crit_fiabilite: clamp(input.crit_fiabilite, 10), source_url: sourceUrl, source_type: "web_public",
+        base_legale: input.base_legale === "opt_in" ? "public_professionnel" : input.base_legale, // l'opt-in ne vient jamais d'une page web : seulement d'un formulaire
+        agent_id: ctx.agentId, mission_id: ctx.missionId ?? null } });
+      if (error) return { info: error.message };
+      if ((data as { ok?: boolean })?.ok) ctx.created++;
+      return data;
+    }
     case "lister_prospects": {
       let q = db().from("ai_prospects")
         .select("id, entreprise, secteur, ville, stage, score, priorite, decideur, telephone, email, produits_recommandes, opt_out, resume_ia");

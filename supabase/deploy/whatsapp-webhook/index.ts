@@ -2426,7 +2426,29 @@ var DEFS = {
     source_url: S(),
     besoins_detectes: { type: "array", items: { type: "string" } },
     produit_recommande: S()
-  } }
+  } },
+  create_lead_immo: { description: "Enregistre un acheteur potentiel de maison (liste immobili\xE8re, distincte des prospects logiciels). Source = page lue avec Firecrawl. Particulier sans opt-in : ne renseigne ni nom ni coordonn\xE9es (fiche anonymis\xE9e : signal et zone seulement). Crit\xE8res : solvabilit\xE9 0-30, urgence 0-25, d\xE9cideur 0-20, taille 0-15, fiabilit\xE9 0-10, justifi\xE9s par des faits lus.", props: {
+    type: S({ enum: ["particulier", "groupe", "employeur"] }),
+    nom: nul("string"),
+    organisation: nul("string"),
+    fonction: nul("string"),
+    ville: nul("string"),
+    commune: nul("string"),
+    telephone: nul("string"),
+    email: nul("string"),
+    signal_achat: S({ description: "Fait observ\xE9 dans la page lue qui indique un projet d'achat" }),
+    type_bien: S({ enum: ["individuel", "groupe", "lot", "indifferent"] }),
+    budget_estime_fcfa: nul("integer"),
+    nb_unites: nul("integer"),
+    crit_solvabilite: { type: "integer" },
+    crit_urgence: { type: "integer" },
+    crit_decideur: { type: "integer" },
+    crit_taille: { type: "integer" },
+    crit_fiabilite: { type: "integer" },
+    source_url: S(),
+    base_legale: S({ enum: ["opt_in", "interet_legitime_b2b", "public_professionnel"] })
+  } },
+  lister_leads_immo: { description: "Liste les leads immobiliers d\xE9j\xE0 enregistr\xE9s (anti-doublons). Filtres : commune, type. Sans coordonn\xE9es.", props: { commune: nul("string"), type: nul("string"), limite: { type: "integer" } } }
 };
 var CRM_TOOL_NAMES = Object.keys(DEFS);
 function crmTool(name, strict) {
@@ -2471,6 +2493,49 @@ async function runCrmTool(ctx, name, raw) {
   const input = normalize(name, raw);
   const pid = "prospect_id" in DEFS[name].props ? assertScope(ctx, input.prospect_id) : "";
   switch (name) {
+    case "lister_leads_immo": {
+      let q = db().from("immo_leads").select("id, type, organisation, commune, ville, type_bien, nb_unites, score, statut_revue, source_url");
+      if (input.commune) q = q.ilike("commune", `%${String(input.commune).replace(/[%,()]/g, "")}%`);
+      if (input.type) q = q.eq("type", String(input.type));
+      const { data, error } = await q.order("created_at", { ascending: false }).limit(Math.max(1, Math.min(100, Math.round(Number(input.limite) || 30))));
+      if (error) throw new Error(error.message);
+      return data;
+    }
+    case "create_lead_immo": {
+      const sourceUrl = canonicalHttpsUrl(input.source_url);
+      if (!sourceUrl || !ctx.verifiedSourceUrls?.has(sourceUrl)) {
+        throw new Error("Cr\xE9ation refus\xE9e : cette URL n'a pas \xE9t\xE9 lue avec Firecrawl pendant cette mission. Appelle firecrawl_scrape sur la page r\xE9elle, puis utilise exactement son source_url ou final_url.");
+      }
+      if (ctx.created >= ctx.createCap) return { info: `Plafond de ${ctx.createCap} leads atteint pour cette ex\xE9cution : arr\xEAte et rapporte.` };
+      const { data, error } = await db().rpc("immo_lead_creer", { p: {
+        type: input.type,
+        nom: input.nom,
+        organisation: input.organisation,
+        fonction: input.fonction,
+        ville: input.ville,
+        commune: input.commune,
+        telephone: input.telephone,
+        email: input.email,
+        signal_achat: input.signal_achat,
+        type_bien: input.type_bien,
+        budget_estime: input.budget_estime_fcfa,
+        nb_unites: input.nb_unites,
+        crit_solvabilite: clamp(input.crit_solvabilite, 30),
+        crit_urgence: clamp(input.crit_urgence, 25),
+        crit_decideur: clamp(input.crit_decideur, 20),
+        crit_taille: clamp(input.crit_taille, 15),
+        crit_fiabilite: clamp(input.crit_fiabilite, 10),
+        source_url: sourceUrl,
+        source_type: "web_public",
+        base_legale: input.base_legale === "opt_in" ? "public_professionnel" : input.base_legale,
+        // l'opt-in ne vient jamais d'une page web : seulement d'un formulaire
+        agent_id: ctx.agentId,
+        mission_id: ctx.missionId ?? null
+      } });
+      if (error) return { info: error.message };
+      if (data?.ok) ctx.created++;
+      return data;
+    }
     case "lister_prospects": {
       let q = db().from("ai_prospects").select("id, entreprise, secteur, ville, stage, score, priorite, decideur, telephone, email, produits_recommandes, opt_out, resume_ia");
       if (input.stage) q = q.eq("stage", String(input.stage));
@@ -2960,6 +3025,8 @@ var Presence = class {
 function activityFor(tool, input) {
   switch (tool) {
     case "create_prospect":
+    case "create_lead_immo":
+    case "lister_leads_immo":
     case "lister_prospects":
     case "enregistrer_financeur":
     case "enrichir_prospect":
@@ -3103,10 +3170,10 @@ function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(na
   const tools = new Set(agent.outils ?? []);
   const checks = [];
   const blockers = [];
-  const needsProspecting = tools.has("create_prospect");
+  const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
   const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", "create_prospect"]) {
+    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
       const present = tools.has(name);
       checks.push({
         dependency: `outil:${name}`,
@@ -4205,6 +4272,7 @@ var ACTION_TOOLS = /* @__PURE__ */ new Set([
   "transmettre",
   "send_message",
   "create_prospect",
+  "create_lead_immo",
   "update_prospect",
   "set_stage",
   "book_appointment",
@@ -5214,7 +5282,7 @@ ${note}`, 8e3)
         });
         cout += cost;
         if (res.content.some((b) => b.type === "server_tool_use" && b.name === "web_search")) {
-          await ctx.presence.activity(agent.outils.includes("create_prospect") ? "recherche_prospects" : "recherche_web");
+          await ctx.presence.activity(agent.outils.includes("create_prospect") || agent.outils.includes("create_lead_immo") ? "recherche_prospects" : "recherche_web");
         }
         if (res.stop_reason === "refusal") return { kind: "refusal" };
         messages.push({ role: "assistant", content: res.content });

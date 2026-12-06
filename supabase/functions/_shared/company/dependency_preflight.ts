@@ -23,11 +23,11 @@ export function diagnoseAgentDependencies(
   const tools = new Set(agent.outils ?? []);
   const checks: DependencyCheck[] = [];
   const blockers: string[] = [];
-  const needsProspecting = tools.has("create_prospect");
+  const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
   const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
 
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", "create_prospect"]) {
+    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
       const present = tools.has(name);
       checks.push({
         dependency: `outil:${name}`,
