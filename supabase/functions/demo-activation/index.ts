@@ -1,7 +1,7 @@
 // SANIX CRM — activation des comptes démo des logiciels (inscription → code par e-mail ou WhatsApp → activation).
 //  POST register | activate | status : appelé par le SERVEUR de chaque ERP (jamais par un navigateur) avec l'en-tête x-demo-key (clé propre au logiciel, créée dans Présentations & Démos).
 //  Le code (6 chiffres) n'est jamais renvoyé à l'ERP ni stocké en clair : il part directement au prospect, seul son HMAC est conservé.
-// Secrets Edge : ceux de crm-gmail (e-mail) et crm-whatsapp (WhatsApp). Facultatif : DEMO_WA_TEMPLATE (modèle approuvé Meta, 2 variables : code, logiciel ; défaut code_activation_demo).
+// Secrets Edge : ceux de crm-gmail (e-mail) et crm-whatsapp (WhatsApp). Facultatifs : DEMO_WA_TEMPLATE (modèle approuvé Meta, défaut code_activation_demo), DEMO_WA_LANG (défaut fr), DEMO_WA_AUTH=1 (modèle de catégorie Authentification : 1 variable + bouton « Copier le code »).
 import { cors, db, errMsg, HttpError, json } from "../_shared/core.ts";
 import { sendSystemMail, validEmail, GmailError } from "../_shared/gmail.ts";
 import { gmailDeps } from "../_shared/gmail_store.ts";
@@ -34,7 +34,9 @@ async function envoyer(canal: "email" | "whatsapp", dest: string, code: string, 
     return;
   }
   const preview = `Votre code d'activation pour la démo ${nomLogiciel} : ${code}. Valable ${TTL_MIN} minutes.`;
-  await sendTemplate(waDeps, { user_id: null, nom: "Activation démo" }, { to: dest, template: Deno.env.get("DEMO_WA_TEMPLATE") || "code_activation_demo", lang: "fr", params: [code, nomLogiciel], preview, consent: true, allowRepeat: true });
+  // DEMO_WA_AUTH=1 : modèle de catégorie « Authentification » (1 variable = le code, plus le bouton « Copier le code »). Sinon : modèle utilitaire à 2 variables (code, logiciel).
+  const auth = Deno.env.get("DEMO_WA_AUTH") === "1";
+  await sendTemplate(waDeps, { user_id: null, nom: "Activation démo" }, { to: dest, template: Deno.env.get("DEMO_WA_TEMPLATE") || "code_activation_demo", lang: Deno.env.get("DEMO_WA_LANG") || "fr", params: auth ? [code] : [code, nomLogiciel], ...(auth ? { buttonCode: code } : {}), preview, consent: true, allowRepeat: true });
 }
 
 Deno.serve(async (req) => {
