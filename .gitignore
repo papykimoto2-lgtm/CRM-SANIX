@@ -1,0 +1,4 @@
+
+# Clés des démos publiques (secrets générés par scripts/activer_demos.js)
+cles_demo.env
+cles_demo.sql
