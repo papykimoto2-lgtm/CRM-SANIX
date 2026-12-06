@@ -12,7 +12,9 @@ const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  
     const externes = [...tout.matchAll(/(?:href|src|action)="(https?:\/\/[^"]+)/g)].map((m) => m[1]).filter((u) => !u.startsWith("https://wa.me/"));
     ok(externes.length === 0, "aucun lien étranger (hors WhatsApp) " + externes.slice(0, 3).join(" "));
     ok(!/immo-suite\.vercel\.app|angelsgroups|menco-holding/.test(tout), "aucune adresse de démo externe");
-    ok(/Démo interactive — <b>données fictives<\/b>/.test(tout) && !/supabase|localStorage|fetch\(|XMLHttpRequest/i.test(tout.replace(/Supabase Sync/gi, "")), "bandeau « données fictives », aucun accès réseau ni stockage");
+    const { GATE_JS } = require("../scripts/demo_template.js"), horsBarriere = tout.split(GATE_JS).join("");
+    ok(/Démo interactive — <b>données fictives<\/b>/.test(tout) && !/supabase|localStorage|fetch\(|XMLHttpRequest/i.test(horsBarriere.replace(/Supabase Sync/gi, "")), "bandeau « données fictives », aucun accès réseau ni stockage hors barrière d'inscription");
+    ok(tout.includes(GATE_JS) && [...GATE_JS.matchAll(/fetch\("([^"]+)"/g)].every((m) => m[1].startsWith("/api/demo-activation")) && !/supabase\.co|sdk_/.test(GATE_JS), "la barrière ne parle qu'à /api/demo-activation (jamais directement à Supabase, aucune clé)");
     console.log("▶ Navigation (navigateur)");
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } }), errs = [];
     page.on("pageerror", (e) => errs.push(e.message)); page.on("requestfailed", (r) => errs.push("req " + r.url()));

@@ -22,3 +22,11 @@ Tous les prospects d'un logiciel partagent la même base, jamais les mêmes donn
 
 ## Sécurité
 Clé par logiciel (hachée SHA-256, révocable) · code jamais renvoyé ni stocké en clair (HMAC) · 15 min de validité · 5 essais par code · renvoi 60 s · fiche prospect créée avec consentement daté · lecture opérateurs sans accès aux hachés.
+
+## Pilote : démos publiques (`demo/<logiciel>.html`) — HotelSuite ERP en premier
+Les 19 démos publiques portent une **barrière d'inscription**, active seulement pour les logiciels dont la clé est configurée sur Vercel. Sans clé : la démo reste libre, comme avant.
+1. Appliquer la migration `20270135000000_demo_activation_antiabus_v1.sql` (3 comptes par contact et par heure, 100 nouveaux comptes par logiciel et par heure).
+2. CRM → Présentations & Démos → *Comptes démo* → créer la clé de `hotelsuite-erp`.
+3. Vercel → projet → Settings → Environment Variables : `DEMO_KEY_HOTELSUITE_ERP` = la clé (Production). Redéployer. Autre logiciel : `DEMO_KEY_<SLUG_EN_MAJUSCULES_TIRETS_BAS>` (ex. `DEMO_KEY_SANIX_COMPTAPRO`).
+4. Ouvrir `/demo/hotelsuite-erp.html` : nom + WhatsApp ou e-mail → code → démo débloquée. L'activation apparaît dans le CRM.
+La clé reste côté serveur (`api/demo-activation.js`) ; le navigateur ne parle qu'à `/api/demo-activation`. Régénérer la barrière dans les démos après modification du gabarit : `node scripts/ajouter_barriere_demos.js`.
