@@ -30,3 +30,6 @@ Les 19 démos publiques portent une **barrière d'inscription**, active seulemen
 3. Vercel → projet → Settings → Environment Variables : `DEMO_KEY_HOTELSUITE_ERP` = la clé (Production). Redéployer. Autre logiciel : `DEMO_KEY_<SLUG_EN_MAJUSCULES_TIRETS_BAS>` (ex. `DEMO_KEY_SANIX_COMPTAPRO`).
 4. Ouvrir `/demo/hotelsuite-erp.html` : nom + WhatsApp ou e-mail → code → démo débloquée. L'activation apparaît dans le CRM.
 La clé reste côté serveur (`api/demo-activation.js`) ; le navigateur ne parle qu'à `/api/demo-activation`. Régénérer la barrière dans les démos après modification du gabarit : `node scripts/ajouter_barriere_demos.js`.
+
+## Activer tous les logiciels d'un coup
+Sur votre poste (les clés n'existent que dans votre terminal) : `node scripts/activer_demos.js --vercel` (ou sans `--vercel` pour ajouter les variables à la main). Il génère une clé par logiciel, écrit `cles_demo.sql` (hachés, à coller dans Supabase → SQL Editor) et pousse `DEMO_KEY_<LOGICIEL>` (production) avec la CLI Vercel connectée. Redéployer ensuite, puis supprimer `cles_demo.env`.
