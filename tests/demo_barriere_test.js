@@ -35,8 +35,9 @@ function fauxCrm() { return new Promise((res) => { crm = http.createServer((req,
     await page.goto(url); await page.waitForTimeout(600);
     ok(await page.locator("#gate").isVisible(), "barrière affichée");
     await page.locator("#g-b").click(); await page.waitForTimeout(150);
-    ok((await page.locator("#g-m").innerText()).includes("numéro"), "contact obligatoire");
-    await page.fill("#g-n", "Awa Koné"); await page.fill("#g-v", "07 79 18 10 75"); await page.locator("#g-b").click(); await page.waitForTimeout(500);
+    ok((await page.locator("#g-m").innerText()).includes("e-mail"), "contact obligatoire");
+    ok((await page.locator("#g-c").inputValue()) === "email", "canal par défaut : e-mail");
+    await page.selectOption("#g-c", "whatsapp"); await page.fill("#g-n", "Awa Koné"); await page.fill("#g-v", "07 79 18 10 75"); await page.locator("#g-b").click(); await page.waitForTimeout(500);
     const r = appels.find((a) => a.j.action === "register");
     ok(r && r.cle === "sdk_" + "b".repeat(64) && r.j.logiciel === "hotelsuite-erp" && r.j.telephone === "2250779181075" && r.j.canal === "whatsapp", "inscription relayée au CRM avec la clé du logiciel et le numéro normalisé (225…)");
     ok(/^[a-f0-9-]{16,64}$/.test(r.j.erp_ref), "identifiant de compte anonyme généré par le navigateur");
