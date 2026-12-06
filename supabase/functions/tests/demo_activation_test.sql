@@ -58,6 +58,14 @@ begin
   perform public.crm_demo_convertir(v_id);
   if (select statut from public.crm_demo_comptes where id = v_id) <> 'converti' then raise exception 'converti attendu'; end if;
 
+
+  -- anti-abus : 3 comptes par contact et par heure
+  perform set_config('request.jwt.claim.role', 'service_role', true);
+  for i in 1..3 loop perform public.crm_demo_enregistrer('hotelsuite-erp', 'abus' || i, null, null, 'spam@ex.ci', null, 'email', repeat('f', 64)); end loop;
+  begin perform public.crm_demo_enregistrer('hotelsuite-erp', 'abus4', null, null, 'spam@ex.ci', null, 'email', repeat('f', 64)); raise exception 'Le 4e compte du même contact doit être refusé';
+  exception when sqlstate 'P0429' then null; end;
+  perform set_config('request.jwt.claim.role', 'authenticated', true);
+
   -- droits : le haché du code et les clés ne sont jamais lisibles par un opérateur
   set local role authenticated;
   begin perform code_hash from public.crm_demo_comptes limit 1; raise exception 'code_hash lisible';
@@ -66,7 +74,7 @@ begin
   exception when insufficient_privilege then null; end;
   begin perform public.crm_demo_activer('hotelsuite-erp', 'u1', 'x'); raise exception 'activer appelable par un opérateur';
   exception when insufficient_privilege then null; end;
-  select count(*) into v_n from public.crm_demo_comptes; if v_n <> 3 then raise exception 'Lecture opérateur : % lignes', v_n; end if;
+  select count(*) into v_n from public.crm_demo_comptes; if v_n <> 6 then raise exception 'Lecture opérateur : % lignes', v_n; end if;
   reset role;
 end
 $test$;
