@@ -33,3 +33,9 @@ La clé reste côté serveur (`api/demo-activation.js`) ; le navigateur ne parle
 
 ## Activer tous les logiciels d'un coup
 Sur votre poste (les clés n'existent que dans votre terminal) : `node scripts/activer_demos.js --vercel` (ou sans `--vercel` pour ajouter les variables à la main). Il génère une clé par logiciel, écrit `cles_demo.sql` (hachés, à coller dans Supabase → SQL Editor) et pousse `DEMO_KEY_<LOGICIEL>` (production) avec la CLI Vercel connectée. Redéployer ensuite, puis supprimer `cles_demo.env`.
+
+## Message WhatsApp de validation (modèle Meta)
+Meta impose un modèle approuvé pour écrire le premier. Créer dans WhatsApp Manager → Modèles de messages (nom `code_activation_demo`, langue français). Deux options :
+- **Authentification** (recommandé pour un code : approbation rapide, bouton « Copier le code »). Meta fixe le texte : « *{{1}} est votre code de vérification.* » + validité du code. Ajouter le secret Edge `DEMO_WA_AUTH=1`.
+- **Utilitaire** : « *SANIX AFRICA : votre code d'activation pour la démo {{2}} est {{1}}. Il est valable 15 minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.* » (exemples : `482915`, `HotelSuite ERP`). Sans secret supplémentaire. Meta peut le reclasser en Authentification : dans ce cas, utiliser l'option précédente.
+Autres secrets facultatifs : `DEMO_WA_TEMPLATE` (autre nom), `DEMO_WA_LANG` (autre langue, ex. `fr_FR`). Une fois le modèle **Approuvé**, le canal WhatsApp fonctionne ; pour le proposer par défaut, le dire et on repasse l'ordre des options dans le gabarit.

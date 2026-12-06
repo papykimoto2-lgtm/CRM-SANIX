@@ -128,12 +128,18 @@ async function sendTemplate(d, op, i) {
   if (!preview || preview.length > 4096) throw new WaError(400, "Texte du message vide ou trop long");
   const { token, phoneId } = exigerConfig(d);
   await garde(d, to, i.allowRepeat ? void 0 : { template });
+  const bouton = i.buttonCode === void 0 ? null : String(i.buttonCode);
+  if (bouton !== null && !/^[A-Za-z0-9]{1,15}$/.test(bouton)) throw new WaError(400, "Code du bouton invalide (15 caract\xE8res alphanum\xE9riques maximum)");
+  const components = [
+    ...params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : [],
+    ...bouton !== null ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: bouton }] }] : []
+  ];
   const payload = {
     messaging_product: "whatsapp",
     recipient_type: "individual",
     to,
     type: "template",
-    template: { name: template, language: { code: lang }, ...params.length ? { components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } : {} }
+    template: { name: template, language: { code: lang }, ...components.length ? { components } : {} }
   };
   const base = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id ?? null, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };
   const r = await poster(d, phoneId, token, payload);
