@@ -6,7 +6,9 @@ const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  
 (async () => {
   const server = await start(4245), browser = await chromium.launch();
   try {
-    const dir = path.join(__dirname, "..", "demo"), fichiers = fs.readdirSync(dir).filter((f) => f.endsWith(".html") && f !== "index.html");
+    const dir = path.join(__dirname, "..", "demo"), tousFichiers = fs.readdirSync(dir).filter((f) => f.endsWith(".html") && f !== "index.html");
+    // Vrais ERP en mode démo (build_demo_app.js) : contrôlés à part ; les autres sont des maquettes générées.
+    const apps = tousFichiers.filter((f) => fs.readFileSync(path.join(dir, f), "utf8").includes("<!-- SANIX_DEMO_APP ")), fichiers = tousFichiers.filter((f) => !apps.includes(f));
     console.log("▶ Contenu des " + fichiers.length + " démos");
     const tout = fichiers.concat(["index.html"]).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
     const externes = [...tout.matchAll(/(?:href|src|action)="(https?:\/\/[^"]+)/g)].map((m) => m[1]).filter((u) => !u.startsWith("https://wa.me/"));
@@ -15,6 +17,9 @@ const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  
     const { GATE_JS } = require("../scripts/demo_template.js"), horsBarriere = tout.split(GATE_JS).join("");
     ok(/Démo interactive — <b>données fictives<\/b>/.test(tout) && !/supabase|localStorage|fetch\(|XMLHttpRequest/i.test(horsBarriere.replace(/Supabase Sync/gi, "")), "bandeau « données fictives », aucun accès réseau ni stockage hors barrière d'inscription");
     ok(tout.includes(GATE_JS) && [...GATE_JS.matchAll(/fetch\("([^"]+)"/g)].every((m) => m[1].startsWith("/api/demo-activation")) && !/supabase\.co|sdk_/.test(GATE_JS), "la barrière ne parle qu'à /api/demo-activation (jamais directement à Supabase, aucune clé)");
+    const { GATE_JS: PORTE } = require("../scripts/demo_template.js");
+    for (const f of apps) { const h = fs.readFileSync(path.join(dir, f), "utf8");
+      ok(h.includes("window.SANIX_DEMO=true") && h.includes(PORTE) && !/supabase\.co|sb_publishable|sdk_|fonts\.googleapis|cdn\.jsdelivr/.test(h) && /const SUPABASE_URL = 'YOUR-PROJECT'/.test(h), "vrai ERP " + f + " : mode démo, barrière, aucune adresse ni clé Supabase, aucune ressource externe"); }
     console.log("▶ Navigation (navigateur)");
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } }), errs = [];
     page.on("pageerror", (e) => errs.push(e.message)); page.on("requestfailed", (r) => errs.push("req " + r.url()));
@@ -42,7 +47,7 @@ const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  
     ok(errs.length === 0, "aucune erreur ni requête échouée (" + errs.slice(0, 3).join("; ") + ")");
     console.log("▶ Liens depuis les pages et messages");
     const landing = fs.readFileSync(path.join(__dirname, "..", "landing", "immosuite-erp.html"), "utf8");
-    ok(landing.includes('href="../demo/immosuite-erp.html"') && fichiers.every((f) => fs.existsSync(path.join(__dirname, "..", "landing", f))), "la présentation renvoie vers la démo ; chaque démo a sa présentation");
+    ok(landing.includes('href="../demo/immosuite-erp.html"') && tousFichiers.every((f) => fs.existsSync(path.join(__dirname, "..", "landing", f))), "la présentation renvoie vers la démo ; chaque démo a sa présentation");
     const ctx = await browser.newContext(); await ctx.route(/^https?:\/\/(?!localhost)/, (r) => r.abort()); await require("./helpers/crm_fixture.js").installer(ctx, { sansDonnees: true });
     await ctx.addInitScript(() => { class C { constructor() {} update() {} destroy() {} resize() {} static register() {} } C.defaults = { font: {}, plugins: { legend: { labels: {} } } }; window.Chart = C; });
     const p2 = await ctx.newPage(); await p2.goto("http://localhost:4245/index.html"); await p2.waitForTimeout(1200);
