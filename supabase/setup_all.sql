@@ -5511,6 +5511,146 @@ create policy levee_contacts_direction on public.levee_contacts for all to authe
   using (public.ai_is_direction()) with check (public.ai_is_direction());
 revoke all on public.levee_contacts from anon;
 
+-- ═══ 20261202090000_crm_recouvrement_v1.sql ═══
+-- SANIX CRM — facturation client et recouvrement préventif.
+-- Les relances sont déclenchées à J+15/J+30/J+45/J+60/J+90 après échéance.
+-- Les écritures de paiement sont append-only ; aucun changement de restriction n'est appliqué sans décision dédiée.
+
+create table if not exists public.crm_recouvrement_factures (
+  id uuid primary key default gen_random_uuid(),
+  numero text not null unique,
+  client_rid text not null,
+  designation text not null default '',
+  montant_ttc bigint not null check (montant_ttc > 0),
+  montant_regle bigint not null default 0 check (montant_regle >= 0 and montant_regle <= montant_ttc),
+  date_emission date not null default current_date,
+  date_echeance date not null,
+  statut text not null default 'impayee' check (statut in ('impayee','partielle','reglee','annulee','litige')),
+  whatsapp_consent boolean not null default false,
+  whatsapp_phone text,
+  dernier_palier integer not null default 0 check (dernier_palier in (0,15,30,45,60,90)),
+  prochaine_relance_at timestamptz,
+  created_by uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint crm_recouvrement_montant_coherent check (montant_regle <= montant_ttc)
+);
+create index if not exists crm_recouvrement_factures_client_idx on public.crm_recouvrement_factures(client_rid, date_echeance desc);
+create index if not exists crm_recouvrement_factures_due_idx on public.crm_recouvrement_factures(date_echeance) where statut in ('impayee','partielle');
+
+create table if not exists public.crm_recouvrement_paiements (
+  id uuid primary key default gen_random_uuid(),
+  facture_id uuid not null references public.crm_recouvrement_factures(id),
+  montant bigint not null check (montant > 0),
+  date_paiement date not null default current_date,
+  mode text not null check (mode in ('especes','mobile_money','virement','cheque','autre')),
+  reference text,
+  note text,
+  enregistre_par uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists crm_recouvrement_paiements_facture_idx on public.crm_recouvrement_paiements(facture_id, date_paiement desc);
+
+create table if not exists public.crm_recouvrement_relances (
+  id uuid primary key default gen_random_uuid(),
+  facture_id uuid not null references public.crm_recouvrement_factures(id),
+  palier integer not null check (palier in (15,30,45,60,90)),
+  canal text not null default 'whatsapp' check (canal in ('whatsapp','email','manuel')),
+  modele text,
+  contenu text not null,
+  statut text not null default 'prepare' check (statut in ('prepare','envoye','remis','lu','echec','annule')),
+  message_id uuid,
+  wa_message_id text,
+  erreur text,
+  date_prochaine_etape date,
+  envoye_par uuid,
+  sent_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique(facture_id,palier)
+);
+create index if not exists crm_recouvrement_relances_facture_idx on public.crm_recouvrement_relances(facture_id, created_at desc);
+
+create table if not exists public.crm_recouvrement_config (
+  id integer primary key default 1 check (id=1),
+  actif boolean not null default false,
+  jours_paliers integer[] not null default array[15,30,45,60,90],
+  heure_envoi integer not null default 9 check (heure_envoi between 8 and 18),
+  mode_envoi text not null default 'validation' check (mode_envoi in ('validation','automatique')),
+  updated_at timestamptz not null default now()
+);
+insert into public.crm_recouvrement_config(id) values (1) on conflict do nothing;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['crm_recouvrement_factures','crm_recouvrement_paiements','crm_recouvrement_relances','crm_recouvrement_config'] loop
+    execute format('alter table public.%I enable row level security',t);
+    execute format('revoke all on table public.%I from anon, authenticated',t);
+    execute format('grant select on table public.%I to authenticated',t);
+    if not exists(select 1 from pg_policies where schemaname='public' and tablename=t and policyname=t||'_lecture') then
+      execute format('create policy %I on public.%I for select to authenticated using (public.ai_is_operator())',t||'_lecture',t);
+    end if;
+  end loop;
+end $$;
+
+comment on table public.crm_recouvrement_factures is 'Factures clients SANIX et soldes suivis pour le recouvrement.';
+comment on table public.crm_recouvrement_relances is 'Historique immuable des préavis de recouvrement par palier.';
+
+
+-- Réservation atomique d'un palier : évite les doubles envois si le cron et un opérateur agissent simultanément.
+create or replace function public.crm_recouvrement_reserver_relance(
+  p_facture_id uuid, p_palier integer, p_modele text, p_user_id uuid default null
+) returns uuid
+language plpgsql
+set search_path = public
+as $$
+declare v_statut text; v_id uuid; v_old text;
+begin
+  if p_palier not in (15,30,45,60,90) then raise exception 'Palier invalide'; end if;
+  select statut into v_statut from public.crm_recouvrement_factures where id=p_facture_id for update;
+  if not found or v_statut not in ('impayee','partielle') then raise exception 'Facture non éligible au recouvrement'; end if;
+  select id,statut into v_id,v_old from public.crm_recouvrement_relances where facture_id=p_facture_id and palier=p_palier;
+  if found and v_old in ('prepare','envoye','remis','lu') then raise exception 'Palier déjà réservé ou envoyé'; end if;
+  if found then
+    update public.crm_recouvrement_relances set statut='prepare',erreur=null,contenu='Préparation de l''envoi',envoye_par=p_user_id,created_at=now()
+      where id=v_id;
+    return v_id;
+  end if;
+  insert into public.crm_recouvrement_relances(facture_id,palier,canal,modele,contenu,statut,envoye_par)
+    values(p_facture_id,p_palier,'whatsapp',p_modele,'Préparation de l''envoi','prepare',p_user_id)
+    returning id into v_id;
+  return v_id;
+end $$;
+revoke all on function public.crm_recouvrement_reserver_relance(uuid,integer,text,uuid) from public,anon,authenticated;
+grant execute on function public.crm_recouvrement_reserver_relance(uuid,integer,text,uuid) to service_role;
+
+-- Paiement atomique : verrouille la facture, empêche le dépassement du solde et annule les préavis en attente.
+create or replace function public.crm_recouvrement_enregistrer_paiement(
+  p_facture_id uuid, p_montant bigint, p_date_paiement date, p_mode text,
+  p_reference text default null, p_note text default null, p_user_id uuid default null
+) returns jsonb
+language plpgsql
+set search_path = public
+as $$
+declare v_facture public.crm_recouvrement_factures%rowtype; v_total bigint; v_statut text;
+begin
+  if p_montant is null or p_montant<=0 then raise exception 'Montant de paiement invalide'; end if;
+  if p_mode not in ('especes','mobile_money','virement','cheque','autre') then raise exception 'Mode de paiement invalide'; end if;
+  select * into v_facture from public.crm_recouvrement_factures where id=p_facture_id for update;
+  if not found or v_facture.statut in ('reglee','annulee') then raise exception 'Facture introuvable ou clôturée'; end if;
+  if p_montant > v_facture.montant_ttc-v_facture.montant_regle then raise exception 'Le paiement dépasse le solde restant'; end if;
+  insert into public.crm_recouvrement_paiements(facture_id,montant,date_paiement,mode,reference,note,enregistre_par)
+    values(p_facture_id,p_montant,coalesce(p_date_paiement,current_date),p_mode,nullif(p_reference,''),nullif(p_note,''),p_user_id);
+  v_total:=v_facture.montant_regle+p_montant;
+  v_statut:=case when v_total>=v_facture.montant_ttc then 'reglee' else 'partielle' end;
+  update public.crm_recouvrement_factures set montant_regle=v_total,statut=v_statut,prochaine_relance_at=null,updated_at=now()
+    where id=p_facture_id returning * into v_facture;
+  update public.crm_recouvrement_relances set statut='annule' where facture_id=p_facture_id and statut='prepare';
+  return to_jsonb(v_facture);
+end $$;
+revoke all on function public.crm_recouvrement_enregistrer_paiement(uuid,bigint,date,text,text,text,uuid) from public,anon,authenticated;
+grant execute on function public.crm_recouvrement_enregistrer_paiement(uuid,bigint,date,text,text,text,uuid) to service_role;
+
 -- ═══ 20261203000000_levee_brouillons.sql ═══
 -- Brouillons de messages aux financeurs : rédigés pour validation. Envoi uniquement sur action du président (bouton « Envoyer maintenant » + confirmation, Gmail de l'entreprise) ; jamais automatique.
 -- Statuts : brouillon → valide → envoye ; ou abandonne. Direction uniquement. Relançable.
@@ -13332,3 +13472,348 @@ insert into public.ai_manuel(code, categorie, titre, vue, contenu) values
 5. Jarvis garde le fil de vos conversations d'une session à l'autre et retrouve un ancien échange par mots-clés ou par période (« hier », « la semaine dernière »).
 6. Un numéro de carte, un IBAN ou une clé saisi dans une conversation est masqué avant d'être stocké.$m$)
 on conflict (code) do update set titre = excluded.titre, contenu = excluded.contenu, categorie = excluded.categorie, maj_at = now();
+
+-- ═══ 20270130000000_facture_envoi_v1.sql ═══
+-- SANIX CRM — envoi des factures au client (e-mail / WhatsApp), manuel ou automatique.
+-- Le client reçoit un LIEN personnel (jeton aléatoire 192 bits, 90 jours) vers l'instantané exact de la facture émise.
+-- RLS fermée : lecture opérateurs, écritures et lecture publique par jeton uniquement via la fonction Edge (service_role).
+
+alter table public.crm_recouvrement_config
+  add column if not exists facture_auto boolean not null default false,
+  add column if not exists facture_canal text not null default 'email' check (facture_canal in ('email','whatsapp','email_puis_whatsapp')),
+  add column if not exists lien_base text check (lien_base is null or lien_base ~ '^https://[a-z0-9.-]+(:[0-9]+)?$');
+
+create table if not exists public.crm_facture_liens (
+  id uuid primary key default gen_random_uuid(),
+  facture_id uuid not null references public.crm_recouvrement_factures(id),
+  token text not null unique check (token ~ '^[0-9a-f]{48}$'),
+  html text not null check (length(html) between 1000 and 800000),
+  expire_at timestamptz not null default now() + interval '90 days',
+  vues integer not null default 0,
+  derniere_vue_at timestamptz,
+  cree_par uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists crm_facture_liens_facture_idx on public.crm_facture_liens(facture_id, created_at desc);
+
+create table if not exists public.crm_facture_envois (
+  id uuid primary key default gen_random_uuid(),
+  facture_id uuid not null references public.crm_recouvrement_factures(id),
+  lien_id uuid references public.crm_facture_liens(id),
+  canal text not null check (canal in ('email','whatsapp')),
+  mode text not null check (mode in ('manuel','automatique')),
+  destinataire text not null,
+  statut text not null check (statut in ('envoye','echec')),
+  erreur text,
+  envoye_par uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists crm_facture_envois_facture_idx on public.crm_facture_envois(facture_id, created_at desc);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['crm_facture_liens','crm_facture_envois'] loop
+    execute format('alter table public.%I enable row level security',t);
+    execute format('revoke all on table public.%I from anon, authenticated',t);
+  end loop;
+  grant select (id,facture_id,canal,mode,destinataire,statut,erreur,created_at) on public.crm_facture_envois to authenticated;
+  if not exists(select 1 from pg_policies where schemaname='public' and tablename='crm_facture_envois' and policyname='crm_facture_envois_lecture') then
+    create policy crm_facture_envois_lecture on public.crm_facture_envois for select to authenticated using (public.ai_is_operator());
+  end if;
+end $$;
+
+-- Lecture publique d'une facture par jeton : réservée au service_role (la page /facture.html passe par la fonction Edge).
+create or replace function public.crm_facture_lien_lire(p_token text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare l public.crm_facture_liens; f public.crm_recouvrement_factures;
+begin
+  if auth.role() <> 'service_role' then raise exception 'Réservé au serveur'; end if;
+  if p_token is null or p_token !~ '^[0-9a-f]{48}$' then return null; end if;
+  select * into l from public.crm_facture_liens where token = p_token and expire_at > now();
+  if not found then return null; end if;
+  select * into f from public.crm_recouvrement_factures where id = l.facture_id;
+  if not found or f.statut = 'annulee' then return null; end if;
+  update public.crm_facture_liens set vues = vues + 1, derniere_vue_at = now() where id = l.id;
+  return jsonb_build_object('html', l.html, 'numero', f.numero);
+end $$;
+revoke all on function public.crm_facture_lien_lire(text) from public, anon, authenticated;
+grant execute on function public.crm_facture_lien_lire(text) to service_role;
+
+-- Factures à envoyer automatiquement : impayées, avec lien valide, jamais envoyées avec succès.
+create or replace function public.crm_facture_a_envoyer(p_n integer default 10) returns table(facture_id uuid, lien_id uuid, token text)
+language sql security definer set search_path = public as $$
+  select f.id, l.id, l.token
+  from public.crm_recouvrement_factures f
+  join lateral (select * from public.crm_facture_liens x where x.facture_id = f.id and x.expire_at > now() + interval '7 days' order by x.created_at desc limit 1) l on true
+  where auth.role() = 'service_role'
+    and f.statut in ('impayee','partielle') and f.montant_regle < f.montant_ttc
+    and not exists (select 1 from public.crm_facture_envois e where e.facture_id = f.id and e.statut = 'envoye')
+  order by f.date_echeance
+  limit greatest(1, least(coalesce(p_n,10), 20));
+$$;
+revoke all on function public.crm_facture_a_envoyer(integer) from public, anon, authenticated;
+grant execute on function public.crm_facture_a_envoyer(integer) to service_role;
+
+-- ═══ 20270131000000_facture_lien_procedure_v1.sql ═══
+-- La page publique de la facture affiche aussi la procédure de règlement : elle a besoin de l'échéance et du statut.
+create or replace function public.crm_facture_lien_lire(p_token text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare l public.crm_facture_liens; f public.crm_recouvrement_factures;
+begin
+  if auth.role() <> 'service_role' then raise exception 'Réservé au serveur'; end if;
+  if p_token is null or p_token !~ '^[0-9a-f]{48}$' then return null; end if;
+  select * into l from public.crm_facture_liens where token = p_token and expire_at > now();
+  if not found then return null; end if;
+  select * into f from public.crm_recouvrement_factures where id = l.facture_id;
+  if not found or f.statut = 'annulee' then return null; end if;
+  update public.crm_facture_liens set vues = vues + 1, derniere_vue_at = now() where id = l.id;
+  return jsonb_build_object('html', l.html, 'numero', f.numero, 'echeance', f.date_echeance, 'reste', f.montant_ttc - f.montant_regle, 'statut', f.statut);
+end $$;
+revoke all on function public.crm_facture_lien_lire(text) from public, anon, authenticated;
+grant execute on function public.crm_facture_lien_lire(text) to service_role;
+
+-- ═══ 20270132000000_facture_validation_v1.sql ═══
+-- Validation avant envoi : l'envoi automatique PRÉPARE le message exact (objet + texte) et attend l'accord de la Direction.
+alter table public.crm_recouvrement_config add column if not exists facture_validation boolean not null default true;
+
+create table if not exists public.crm_facture_file (
+  id uuid primary key default gen_random_uuid(),
+  facture_id uuid not null references public.crm_recouvrement_factures(id),
+  lien_id uuid references public.crm_facture_liens(id),
+  canal text not null check (canal in ('email','whatsapp')),
+  destinataire text not null,
+  objet text,
+  corps text not null check (length(corps) between 1 and 20000),
+  params jsonb,
+  reste bigint not null,
+  statut text not null default 'a_valider' check (statut in ('a_valider','envoye','rejete','periime','echec')),
+  erreur text,
+  decide_par uuid,
+  decide_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists crm_facture_file_une_en_attente on public.crm_facture_file(facture_id) where statut = 'a_valider';
+create index if not exists crm_facture_file_statut_idx on public.crm_facture_file(statut, created_at desc);
+alter table public.crm_facture_file enable row level security;
+revoke all on table public.crm_facture_file from anon, authenticated;
+grant select on table public.crm_facture_file to authenticated;
+do $$ begin
+  if not exists(select 1 from pg_policies where schemaname='public' and tablename='crm_facture_file' and policyname='crm_facture_file_lecture') then
+    create policy crm_facture_file_lecture on public.crm_facture_file for select to authenticated using (public.ai_is_operator());
+  end if;
+end $$;
+
+-- Sélection automatique : ni déjà envoyée, ni en attente de validation, ni rejetée par la Direction.
+create or replace function public.crm_facture_a_envoyer(p_n integer default 10) returns table(facture_id uuid, lien_id uuid, token text)
+language sql security definer set search_path = public as $$
+  select f.id, l.id, l.token
+  from public.crm_recouvrement_factures f
+  join lateral (select * from public.crm_facture_liens x where x.facture_id = f.id and x.expire_at > now() + interval '7 days' order by x.created_at desc limit 1) l on true
+  where auth.role() = 'service_role'
+    and f.statut in ('impayee','partielle') and f.montant_regle < f.montant_ttc
+    and not exists (select 1 from public.crm_facture_envois e where e.facture_id = f.id and e.statut = 'envoye')
+    and not exists (select 1 from public.crm_facture_file q where q.facture_id = f.id and q.statut in ('a_valider','rejete','envoye'))
+  order by f.date_echeance
+  limit greatest(1, least(coalesce(p_n,10), 20));
+$$;
+revoke all on function public.crm_facture_a_envoyer(integer) from public, anon, authenticated;
+grant execute on function public.crm_facture_a_envoyer(integer) to service_role;
+
+-- ═══ 20270133000000_facture_relances_v1.sql ═══
+-- Relances de recouvrement par e-mail ou WhatsApp : la file de validation et le journal portent le type de message et le palier.
+alter table public.crm_facture_file
+  add column if not exists type_message text not null default 'facture' check (type_message in ('facture','relance')),
+  add column if not exists palier integer check (palier in (15,30,45,60,90)),
+  add column if not exists modele text;
+alter table public.crm_facture_envois add column if not exists palier integer check (palier in (15,30,45,60,90));
+grant select (palier) on public.crm_facture_envois to authenticated;
+-- Une relance (même palier) rejetée, en attente ou envoyée ne se re-prépare pas automatiquement.
+create index if not exists crm_facture_file_palier_idx on public.crm_facture_file(facture_id, palier) where palier is not null;
+
+-- ═══ 20270134000000_demo_activation_v1.sql ═══
+-- Activation des comptes démo des logiciels SANIX : inscription → code (e-mail / WhatsApp) → activation → conversion en client.
+-- • crm_demo_cles    : une clé API par logiciel (hachée, révocable). Les ERP appellent la fonction Edge `demo-activation` côté serveur avec cette clé.
+-- • crm_demo_comptes : un compte démo par (logiciel, erp_ref). Le code n'est jamais stocké en clair (HMAC calculé par la fonction Edge).
+-- Écriture : service_role uniquement (fonction Edge). Lecture : opérateurs, sans le haché du code. Relançable.
+
+create table if not exists public.crm_demo_cles (
+  logiciel    text primary key check (logiciel ~ '^[a-z0-9][a-z0-9-]{1,60}$'),
+  cle_hash    text not null check (cle_hash ~ '^[0-9a-f]{64}$'),
+  actif       boolean not null default true,
+  created_at  timestamptz not null default now(),
+  created_by  uuid
+);
+
+create table if not exists public.crm_demo_comptes (
+  id               uuid primary key default gen_random_uuid(),
+  logiciel         text not null check (logiciel ~ '^[a-z0-9][a-z0-9-]{1,60}$'),
+  erp_ref          text not null check (length(erp_ref) between 1 and 120),
+  nom              text check (nom is null or length(nom) <= 200),
+  entreprise       text check (entreprise is null or length(entreprise) <= 200),
+  email            text check (email is null or (length(email) <= 254 and email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$')),
+  telephone        text check (telephone is null or telephone ~ '^[0-9]{8,15}$'),
+  canal            text not null check (canal in ('email', 'whatsapp')),
+  statut           text not null default 'cree' check (statut in ('cree', 'code_envoye', 'active', 'converti')),
+  code_hash        text,
+  code_expire_at   timestamptz,
+  essais           smallint not null default 0 check (essais >= 0),
+  envois           smallint not null default 0 check (envois >= 0),
+  dernier_envoi_at timestamptz,
+  tenant_ref       text check (tenant_ref is null or length(tenant_ref) <= 120),
+  prospect_id      uuid references public.ai_prospects(id) on delete set null,
+  created_at       timestamptz not null default now(),
+  activated_at     timestamptz,
+  converted_at     timestamptz,
+  unique (logiciel, erp_ref),
+  check ((canal = 'email' and email is not null) or (canal = 'whatsapp' and telephone is not null))
+);
+create index if not exists crm_demo_comptes_logiciel_idx on public.crm_demo_comptes (logiciel, created_at desc);
+create index if not exists crm_demo_comptes_statut_idx on public.crm_demo_comptes (statut, created_at desc);
+
+alter table public.crm_demo_cles enable row level security;
+alter table public.crm_demo_comptes enable row level security;
+revoke all on table public.crm_demo_cles from anon, authenticated;
+revoke all on table public.crm_demo_comptes from anon, authenticated;
+grant select (id, logiciel, erp_ref, nom, entreprise, email, telephone, canal, statut, code_expire_at, essais, envois, dernier_envoi_at, tenant_ref, prospect_id, created_at, activated_at, converted_at)
+  on public.crm_demo_comptes to authenticated;
+do $$ begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'crm_demo_comptes' and policyname = 'crm_demo_comptes_lecture') then
+    create policy crm_demo_comptes_lecture on public.crm_demo_comptes for select to authenticated using (public.ai_is_operator());
+  end if;
+end $$;
+
+-- ─── Clés API (direction) ───────────────────────────────────────────────
+-- Crée ou remplace la clé d'un logiciel. La clé en clair n'est renvoyée qu'ici, une seule fois.
+create or replace function public.crm_demo_cle_creer(p_logiciel text) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_cle text;
+begin
+  if not public.ai_is_direction() then raise exception 'Réservé à la direction' using errcode = '42501'; end if;
+  if p_logiciel is null or p_logiciel !~ '^[a-z0-9][a-z0-9-]{1,60}$' then raise exception 'Identifiant de logiciel invalide'; end if;
+  v_cle := 'sdk_' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into public.crm_demo_cles(logiciel, cle_hash, actif, created_by)
+  values (p_logiciel, encode(sha256(convert_to(v_cle, 'utf8')), 'hex'), true, auth.uid())
+  on conflict (logiciel) do update set cle_hash = excluded.cle_hash, actif = true, created_at = now(), created_by = excluded.created_by;
+  return v_cle;
+end $$;
+
+create or replace function public.crm_demo_cle_revoquer(p_logiciel text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.ai_is_direction() then raise exception 'Réservé à la direction' using errcode = '42501'; end if;
+  update public.crm_demo_cles set actif = false where logiciel = p_logiciel;
+end $$;
+
+create or replace function public.crm_demo_cles_etat() returns table(logiciel text, actif boolean, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.logiciel, c.actif, c.created_at from public.crm_demo_cles c where public.ai_is_operator() order by c.logiciel;
+$$;
+
+-- ─── Fonctions serveur (service_role) ───────────────────────────────────
+create or replace function public.crm_demo_cle_verifier(p_logiciel text, p_cle_hash text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.crm_demo_cles where logiciel = p_logiciel and actif and cle_hash = p_cle_hash);
+$$;
+
+-- Inscription (ou renvoi) : crée le compte, enregistre le haché du nouveau code, crée la fiche prospect. Limite : 1 envoi / 60 s, 5 envois / heure.
+create or replace function public.crm_demo_enregistrer(
+  p_logiciel text, p_erp_ref text, p_nom text, p_entreprise text, p_email text, p_telephone text, p_canal text, p_code_hash text, p_ttl_min integer default 15, p_tenant_ref text default null
+) returns table(id uuid, statut text, canal text)
+language plpgsql security definer set search_path = public as $$
+#variable_conflict use_column
+declare v public.crm_demo_comptes; v_tel text := nullif(public.ai_norm_phone(p_telephone), ''); v_mail text := nullif(lower(trim(p_email)), ''); v_pid uuid; v_ent text;
+begin
+  select * into v from public.crm_demo_comptes c where c.logiciel = p_logiciel and c.erp_ref = p_erp_ref for update;
+  if found then
+    if v.statut in ('active', 'converti') then return query select v.id, v.statut, v.canal; return; end if;
+    if v.dernier_envoi_at is not null and v.dernier_envoi_at > now() - interval '60 seconds' then raise exception 'Patientez 60 secondes avant de redemander un code' using errcode = 'P0429'; end if;
+    if v.envois >= 5 and v.dernier_envoi_at > now() - interval '1 hour' then raise exception 'Trop de demandes de code : réessayez dans une heure' using errcode = 'P0429'; end if;
+    update public.crm_demo_comptes c set code_hash = p_code_hash, code_expire_at = now() + make_interval(mins => greatest(5, least(p_ttl_min, 60))), essais = 0,
+      envois = case when c.dernier_envoi_at < now() - interval '1 hour' then 1 else c.envois + 1 end, dernier_envoi_at = now(), statut = 'cree'
+    where c.id = v.id;
+    return query select v.id, 'cree'::text, v.canal; return;
+  end if;
+  v_ent := coalesce(nullif(trim(p_entreprise), ''), nullif(trim(p_nom), ''), 'Démo ' || p_logiciel);
+  if length(v_ent) < 2 then v_ent := 'Démo ' || p_logiciel; end if;
+  select p.id into v_pid from public.ai_prospects p where (v_mail is not null and lower(p.email) = v_mail) or (v_tel is not null and p.phone_norm = v_tel) limit 1;
+  if v_pid is null then
+    begin
+      insert into public.ai_prospects(entreprise, decideur, telephone, whatsapp, email, source, produits_recommandes, consentement)
+      values (left(v_ent, 200), left(nullif(trim(p_nom), ''), 200), v_tel, case when p_canal = 'whatsapp' then v_tel end, v_mail, 'demo:' || p_logiciel, array[p_logiciel],
+              jsonb_build_object(p_canal, jsonb_build_object('at', now(), 'preuve', 'Inscription au compte démo ' || p_logiciel)))
+      returning ai_prospects.id into v_pid;
+    exception when unique_violation then v_pid := null; end;
+  end if;
+  return query insert into public.crm_demo_comptes as c(logiciel, erp_ref, nom, entreprise, email, telephone, canal, statut, code_hash, code_expire_at, envois, dernier_envoi_at, tenant_ref, prospect_id)
+    values (p_logiciel, p_erp_ref, left(nullif(trim(p_nom), ''), 200), left(nullif(trim(p_entreprise), ''), 200), v_mail, v_tel, p_canal, 'cree', p_code_hash,
+            now() + make_interval(mins => greatest(5, least(p_ttl_min, 60))), 1, now(), left(p_tenant_ref, 120), v_pid)
+    returning c.id, c.statut, c.canal;
+end $$;
+
+create or replace function public.crm_demo_code_envoye(p_id uuid) returns void
+language sql security definer set search_path = public as $$
+  update public.crm_demo_comptes set statut = 'code_envoye' where id = p_id and statut = 'cree';
+$$;
+
+-- Activation : compare le haché du code ; 5 essais par code ; code valable p_ttl_min minutes.
+create or replace function public.crm_demo_activer(p_logiciel text, p_erp_ref text, p_code_hash text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v public.crm_demo_comptes;
+begin
+  select * into v from public.crm_demo_comptes where logiciel = p_logiciel and erp_ref = p_erp_ref for update;
+  if not found then return jsonb_build_object('ok', false, 'erreur', 'introuvable'); end if;
+  if v.statut in ('active', 'converti') then return jsonb_build_object('ok', true, 'statut', v.statut, 'deja', true); end if;
+  if v.code_hash is null or v.code_expire_at is null or v.code_expire_at < now() then return jsonb_build_object('ok', false, 'erreur', 'expire'); end if;
+  if v.essais >= 5 then return jsonb_build_object('ok', false, 'erreur', 'trop_essais'); end if;
+  if v.code_hash <> p_code_hash then
+    update public.crm_demo_comptes set essais = essais + 1 where id = v.id;
+    return jsonb_build_object('ok', false, 'erreur', 'code_invalide', 'restants', 4 - v.essais);
+  end if;
+  update public.crm_demo_comptes set statut = 'active', activated_at = now(), code_hash = null, code_expire_at = null, essais = 0 where id = v.id;
+  return jsonb_build_object('ok', true, 'statut', 'active');
+end $$;
+
+create or replace function public.crm_demo_etat(p_logiciel text, p_erp_ref text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce((select jsonb_build_object('statut', statut, 'canal', canal, 'activated_at', activated_at, 'converted_at', converted_at)
+                   from public.crm_demo_comptes where logiciel = p_logiciel and erp_ref = p_erp_ref), jsonb_build_object('statut', 'inconnu'));
+$$;
+
+revoke all on function public.crm_demo_cle_verifier(text, text), public.crm_demo_enregistrer(text, text, text, text, text, text, text, text, integer, text),
+  public.crm_demo_code_envoye(uuid), public.crm_demo_activer(text, text, text), public.crm_demo_etat(text, text) from public, anon, authenticated;
+grant execute on function public.crm_demo_cle_verifier(text, text), public.crm_demo_enregistrer(text, text, text, text, text, text, text, text, integer, text),
+  public.crm_demo_code_envoye(uuid), public.crm_demo_activer(text, text, text), public.crm_demo_etat(text, text) to service_role;
+
+-- ─── Opérateurs : statistiques et conversion ────────────────────────────
+create or replace function public.crm_demo_stats(p_jours integer default 30) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_j integer := greatest(1, least(coalesce(p_jours, 30), 365)); v jsonb;
+begin
+  if not public.ai_is_operator() then raise exception 'Réservé aux opérateurs' using errcode = '42501'; end if;
+  select jsonb_build_object(
+    'total', (select count(*) from public.crm_demo_comptes),
+    'actives', (select count(*) from public.crm_demo_comptes where statut in ('active', 'converti')),
+    'converties', (select count(*) from public.crm_demo_comptes where statut = 'converti'),
+    'delai_moyen_min', (select round(avg(extract(epoch from activated_at - created_at)) / 60)::int from public.crm_demo_comptes where activated_at is not null),
+    'par_logiciel', coalesce((select jsonb_agg(x order by x->>'logiciel') from (
+        select jsonb_build_object('logiciel', logiciel, 'crees', count(*), 'actives', count(*) filter (where statut in ('active', 'converti')),
+               'convertis', count(*) filter (where statut = 'converti')) x from public.crm_demo_comptes group by logiciel) t), '[]'::jsonb),
+    'par_jour', coalesce((select jsonb_agg(x order by x->>'jour') from (
+        select jsonb_build_object('jour', to_char(d.jour, 'YYYY-MM-DD'), 'crees', count(c.id), 'actives', count(c.id) filter (where c.statut in ('active', 'converti'))) x
+        from generate_series((current_date - (v_j - 1))::timestamp, current_date::timestamp, interval '1 day') d(jour)
+        left join public.crm_demo_comptes c on c.created_at::date = d.jour::date group by d.jour) t), '[]'::jsonb)
+  ) into v;
+  return v;
+end $$;
+
+create or replace function public.crm_demo_convertir(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.ai_is_operator() then raise exception 'Réservé aux opérateurs' using errcode = '42501'; end if;
+  update public.crm_demo_comptes set statut = 'converti', converted_at = now() where id = p_id and statut = 'active';
+  if not found then raise exception 'Seul un compte démo activé peut être converti en client'; end if;
+end $$;
+
+revoke all on function public.crm_demo_cle_creer(text), public.crm_demo_cle_revoquer(text), public.crm_demo_cles_etat(), public.crm_demo_stats(integer), public.crm_demo_convertir(uuid) from public, anon;
+grant execute on function public.crm_demo_cle_creer(text), public.crm_demo_cle_revoquer(text), public.crm_demo_cles_etat(), public.crm_demo_stats(integer), public.crm_demo_convertir(uuid) to authenticated;
