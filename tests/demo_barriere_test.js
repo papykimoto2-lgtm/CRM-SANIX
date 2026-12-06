@@ -44,6 +44,8 @@ function fauxCrm() { return new Promise((res) => { crm = http.createServer((req,
     ok(r && !r.cle && r.j.logiciel === "hotelsuite-erp" && r.j.telephone === "2250779181075" && r.j.canal === "whatsapp", "demande relayée au CRM sans clé, numéro normalisé (225…)");
     ok(/^[a-f0-9-]{16,64}$/.test(r.j.erp_ref), "identifiant de compte anonyme généré par le navigateur");
     ok(await page.locator("#g-x").isVisible() && (await page.locator("#g-i").innerText()).includes("Demande reçue"), "demande reçue : saisie du code affichée");
+    const lienWa = await page.locator("#g-w").getAttribute("href");
+    ok(await page.locator("#g-w").isVisible() && lienWa.startsWith("https://wa.me/2250779181075?text=") && decodeURIComponent(lienWa).includes("Awa Koné") && decodeURIComponent(lienWa).includes("2250779181075"), "bouton WhatsApp vers le propriétaire avec le message pré-rempli");
     await page.fill("#g-x", "555555"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
     ok((await page.locator("#g-m").innerText()).includes("pas encore validé"), "code avant validation : message d'attente");
     await page.fill("#g-x", "000000"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
