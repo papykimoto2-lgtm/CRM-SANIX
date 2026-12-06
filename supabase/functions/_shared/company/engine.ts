@@ -263,7 +263,7 @@ export async function runTask(taskId: string, opts: { deadline: number }): Promi
         cout += cost;
         // Recherche web (outil serveur) : l'agent consulte des sources → animation d'écran
         if (res.content.some((b) => (b as { type: string; name?: string }).type === "server_tool_use" && (b as { name?: string }).name === "web_search")) {
-          await ctx.presence!.activity(agent.outils.includes("create_prospect") ? "recherche_prospects" : "recherche_web");
+          await ctx.presence!.activity((agent.outils.includes("create_prospect") || agent.outils.includes("create_lead_immo")) ? "recherche_prospects" : "recherche_web");
         }
         if (res.stop_reason === "refusal") return { kind: "refusal" };
         messages.push({ role: "assistant", content: res.content });

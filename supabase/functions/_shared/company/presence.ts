@@ -53,7 +53,7 @@ export class Presence {
 
 export function activityFor(tool: string, input: Record<string, any>): string | null {
   switch (tool) {
-    case "create_prospect": case "lister_prospects": case "enregistrer_financeur": case "enrichir_prospect": case "rechercher_web": return "recherche_prospects";
+    case "create_prospect": case "create_lead_immo": case "lister_leads_immo": case "lister_prospects": case "enregistrer_financeur": case "enrichir_prospect": case "rechercher_web": return "recherche_prospects";
     case "get_prospect": case "lister_mcp": case "appeler_mcp": case "consulter_paiements": case "proposer_lien_paiement": case "rappeler_equipe": case "lire_echanges_prospect": case "memoriser_recherche": case "verifier_adresse": case "lister_financeurs": case "get_product": case "recommend_products": case "rappeler": case "consulter_taches": case "memoriser": case "transmettre":
       return "consultation_documents";
     case "update_prospect": case "set_stage": case "consulter_levee_de_fonds": case "consulter_indicateurs": case "consulter_performance": case "consulter_competences": case "consulter_connecteurs": return "analyse_donnees";
