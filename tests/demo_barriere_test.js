@@ -52,6 +52,7 @@ function fauxCrm() { return new Promise((res) => { crm = http.createServer((req,
     ok((await page.locator("#g-m").innerText()).includes("incorrect"), "mauvais code refusé");
     await page.fill("#g-x", "123456"); await page.locator("#g-a").click(); await page.waitForTimeout(400);
     ok((await page.locator("#gate").count()) === 0, "bon code : démo débloquée");
+    ok(await page.evaluate(() => typeof App !== "undefined" && App.state.reservations.length > 0 && App.state.chambres.length > 0) && (await page.locator("#demo-bandeau").count()) === 1, "démo débloquée : le vrai ERP s'ouvre avec ses données fictives");
     await page.reload(); await page.waitForTimeout(500);
     ok((await page.locator("#gate").count()) === 0, "après rechargement : pas de nouvelle barrière");
     console.log("▶ lien d'activation reçu par le prospect");
