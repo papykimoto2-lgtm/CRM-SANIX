@@ -65,6 +65,15 @@ function fauxCrm() { return new Promise((res) => { crm = http.createServer((req,
     await p3.goto(url + "?a=" + ref + ".999999"); await p3.waitForTimeout(700);
     ok(await p3.locator("#gate").isVisible() && (await p3.locator("#g-m").innerText()).includes("expiré"), "lien expiré : barrière avec message");
     await ctx2.close(); await ctx3.close();
+    console.log("▶ ERP avec essai propre (ImmoSuite) : redirection après activation");
+    const urlImmo = url.replace("hotelsuite-erp.html", "immosuite-erp.html"), ctx4 = await browser.newContext(), p4 = await ctx4.newPage(); let cible = null;
+    await ctx4.route("https://immo-suite.vercel.app/**", (r) => { cible = r.request().url(); r.fulfill({ status: 200, contentType: "text/html", body: "<title>essai</title>" }); });
+    await p4.goto(urlImmo); await p4.waitForTimeout(600);
+    ok(await p4.locator("#gate").isVisible(), "barrière affichée sur la démo d'ImmoSuite");
+    await p4.fill("#g-v", "07 00 00 00 01"); await p4.locator("#g-b").click(); await p4.waitForTimeout(400);
+    await p4.fill("#g-x", "123456"); await p4.locator("#g-a").click(); await p4.waitForTimeout(800);
+    ok(cible === "https://immo-suite.vercel.app/essai.html", "code valide : le prospect est envoyé vers l'essai d'ImmoSuite (" + cible + ")");
+    await ctx4.close();
     console.log("▶ passerelle");
     const ancien = await page.evaluate(async () => (await fetch("/api/demo-activation", { method: "POST", body: JSON.stringify({ action: "register", logiciel: "hotelsuite-erp", compte: "a".repeat(20) }) })).status);
     ok(ancien === 400, "action inconnue (ancien envoi automatique) : refusée");

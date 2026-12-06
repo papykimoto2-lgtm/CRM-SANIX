@@ -13,7 +13,8 @@ const ok = (c, m) => { if (!c) throw new Error("ÉCHEC : " + m); console.log("  
     const tout = fichiers.concat(["index.html"]).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
     const externes = [...tout.matchAll(/(?:href|src|action)="(https?:\/\/[^"]+)/g)].map((m) => m[1]).filter((u) => !u.startsWith("https://wa.me/"));
     ok(externes.length === 0, "aucun lien étranger (hors WhatsApp) " + externes.slice(0, 3).join(" "));
-    ok(!/immo-suite\.vercel\.app|angelsgroups|menco-holding/.test(tout), "aucune adresse de démo externe");
+    const redir = Object.values(require("../scripts/demo_redirections.json")), horsRedir = redir.reduce((t, u) => t.split(u).join(""), tout);
+    ok(!/immo-suite\.vercel\.app|angelsgroups|menco-holding/.test(horsRedir), "aucune adresse de démo externe (hors redirections déclarées)");
     const { GATE_JS } = require("../scripts/demo_template.js"), horsBarriere = tout.split(GATE_JS).join("");
     ok(/Démo interactive — <b>données fictives<\/b>/.test(tout) && !/supabase|localStorage|fetch\(|XMLHttpRequest/i.test(horsBarriere.replace(/Supabase Sync/gi, "")), "bandeau « données fictives », aucun accès réseau ni stockage hors barrière d'inscription");
     ok(tout.includes(GATE_JS) && [...GATE_JS.matchAll(/fetch\("([^"]+)"/g)].every((m) => m[1].startsWith("/api/demo-activation")) && !/supabase\.co|sdk_/.test(GATE_JS), "la barrière ne parle qu'à /api/demo-activation (jamais directement à Supabase, aucune clé)");
