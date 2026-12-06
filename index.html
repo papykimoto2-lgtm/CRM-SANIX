@@ -11323,8 +11323,8 @@ async function demoEnregistrer(attribuer){
   }catch(e){ _demo.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
   _demo.busy=false; demoBrancheRender(true);
 }
-/** Carte « Comptes démo » : inscriptions, activations par code (e-mail / WhatsApp), conversion en client, clés API des ERP. Données : fonctions SQL crm_demo_* (opérateurs). */
-const _dc={stats:null,comptes:[],cles:[],msg:'',cleNouvelle:null,erreur:''};
+/** Carte « Comptes démo » : demandes d'accès des prospects (à activer à la main : code + lien envoyés par WhatsApp/e-mail), activations, conversion en client, clés API des ERP réels. Données : fonctions SQL crm_demo_* + fonction Edge demo-activation. */
+const _dc={stats:null,comptes:[],cles:[],msg:'',cleNouvelle:null,erreur:'',apercu:null};
 function demoSlugs(){ const s=new Set(Array.isArray(window.PAGES_PUBLIQUES)?window.PAGES_PUBLIQUES:[]); (LOGICIELS||[]).forEach(l=>{ const x=landingSlug(l.nom); if(x) s.add(x); }); return [...s].sort(); }
 const _dcRpc=(fn,body)=>aisApi('/rest/v1/rpc/'+fn,{method:'POST',body:JSON.stringify(body||{}),timeout:20000});
 async function demoComptesRender(rafraichir){
@@ -11332,25 +11332,29 @@ async function demoComptesRender(rafraichir){
   const E=_demoE;
   if(rafraichir){
     try{
-      const r=await Promise.all([_dcRpc('crm_demo_stats',{p_jours:30}),aisApi('/rest/v1/crm_demo_comptes?select=id,logiciel,nom,entreprise,email,telephone,canal,statut,created_at,activated_at&order=created_at.desc&limit=30'),_dcRpc('crm_demo_cles_etat')]);
+      const r=await Promise.all([_dcRpc('crm_demo_stats',{p_jours:30}),aisApi('/rest/v1/crm_demo_comptes?select=id,logiciel,nom,entreprise,email,telephone,canal,statut,created_at,activated_at&order=created_at.desc&limit=60'),_dcRpc('crm_demo_cles_etat')]);
       _dc.stats=r[0]; _dc.comptes=r[1]||[]; _dc.cles=r[2]||[]; _dc.erreur='';
     }catch(e){ _dc.erreur=e.message; }
   }
   const st=_dc.stats, f=n=>Number(n||0).toLocaleString('fr-FR');
   const taux=st&&st.total?Math.round(100*st.actives/st.total)+' %':'—';
   const kpi=(l,v)=>'<div style="flex:1;min-width:110px;background:var(--bg);border-radius:var(--r-sm);padding:8px 10px"><div style="font-size:11px;color:var(--muted)">'+l+'</div><div style="font-size:20px;font-weight:700">'+v+'</div></div>';
-  const LBL={cree:'Créé',code_envoye:'Code envoyé',active:'✅ Activé',converti:'🏆 Client'};
+  const LBL={en_attente:'⏳ À activer',cree:'Créé',code_envoye:'Code envoyé',active:'✅ Activé',converti:'🏆 Client'};
   const cles=new Map(_dc.cles.map(c=>[c.logiciel,c]));
   const lignesLog=(st&&st.par_logiciel||[]).map(x=>'<tr><td>'+E(x.logiciel)+'</td><td style="text-align:right">'+f(x.crees)+'</td><td style="text-align:right">'+f(x.actives)+'</td><td style="text-align:right">'+(x.crees?Math.round(100*x.actives/x.crees)+' %':'—')+'</td><td style="text-align:right">'+f(x.convertis)+'</td></tr>').join('');
-  const lignes=_dc.comptes.map(c=>'<tr><td>'+E(new Date(c.created_at).toLocaleDateString('fr-FR'))+'</td><td>'+E(c.logiciel)+'</td><td>'+E(c.entreprise||c.nom||'—')+'</td><td>'+(c.canal==='whatsapp'?'📱 ':'✉️ ')+E(c.canal==='whatsapp'?c.telephone:c.email)+'</td><td>'+E(LBL[c.statut]||c.statut)+'</td><td>'+(c.statut==='active'?'<button class="btn btn-sm" data-conv="'+E(c.id)+'">Convertir en client</button>':'')+'</td></tr>').join('');
+  const cpts=[..._dc.comptes].sort((a,b)=>(a.statut==='en_attente'?0:1)-(b.statut==='en_attente'?0:1)), nbAttente=_dc.comptes.filter(c=>c.statut==='en_attente').length;
+  const actions=c=>c.statut==='active'?'<button class="btn btn-sm" data-conv="'+E(c.id)+'">Convertir en client</button>':(c.statut==='en_attente'||c.statut==='code_envoye')?'<button class="btn btn-primary btn-sm" data-appr="'+E(c.id)+'" data-mode="auto">'+(c.statut==='en_attente'?'✅ Activer et envoyer':'🔁 Renvoyer')+'</button> <button class="btn btn-sm" data-appr="'+E(c.id)+'" data-mode="manuel">📲 Envoyer moi-même</button>':'';
+  const lignes=cpts.map(c=>'<tr'+(c.statut==='en_attente'?' style="background:var(--warning-l)"':'')+'><td>'+E(new Date(c.created_at).toLocaleDateString('fr-FR'))+'</td><td>'+E(c.logiciel)+'</td><td>'+E(c.entreprise||c.nom||'—')+'</td><td>'+(c.canal==='whatsapp'?'📱 ':'✉️ ')+E(c.canal==='whatsapp'?c.telephone:c.email)+'</td><td>'+E(LBL[c.statut]||c.statut)+'</td><td style="white-space:nowrap">'+actions(c)+'</td></tr>').join('');
+  const ap=_dc.apercu, apOk=ap&&(/^https:\/\/wa\.me\//.test(ap.wa_url||'')||/^mailto:/.test(ap.mail_url||''));
+  const apHtml=ap?'<div style="margin-bottom:12px;padding:10px 12px;background:var(--success-l,#ecfdf5);border-radius:var(--r-sm);font-size:12.5px">'+(ap.envoye?'✅ Code et lien envoyés au prospect automatiquement.':'📲 Code créé. Envoyez ce message au prospect :')+'<br><code style="user-select:all;word-break:break-all;display:block;margin:6px 0">'+E(ap.message)+'</code>'+(!ap.envoye&&apOk?'<a class="btn btn-primary btn-sm" target="_blank" rel="noopener" href="'+E(ap.canal==='whatsapp'&&ap.wa_url?ap.wa_url:ap.mail_url||ap.wa_url)+'">'+(ap.canal==='whatsapp'&&ap.wa_url?'📲 Ouvrir WhatsApp':'✉️ Ouvrir le courriel')+'</a> ':'')+'<button class="btn btn-sm" id="dc-ap-x">Fermer</button></div>':'';
   const opts=demoSlugs().map(x=>'<option value="'+E(x)+'">'+E(x)+(cles.get(x)?(cles.get(x).actif?' · clé active':' · clé révoquée'):'')+'</option>').join('');
   el.innerHTML='<div style="font-weight:700;margin-bottom:4px">🔑 Comptes démo des logiciels</div>'
-    +'<div style="font-size:12px;color:var(--muted);margin-bottom:10px">Inscription dans l\'ERP → code à 6 chiffres envoyé par e-mail ou WhatsApp → activation. Guide : <code>supabase/DEMO_ACTIVATION.md</code></div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-bottom:10px">Le prospect crée son compte démo → vous êtes alerté → vous cliquez « Activer » : il reçoit un code et un lien d\'activation. Guide : <code>supabase/DEMO_ACTIVATION.md</code></div>'
     +(_dc.erreur?'<div style="font-size:12px;color:#dc2626;margin-bottom:8px">⚠️ '+E(_dc.erreur)+' (migration <code>20270134000000</code> appliquée ? session opérateur ouverte ?)</div>':'')
-    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'+kpi('Inscrits',f(st&&st.total))+kpi('Activés',f(st&&st.actives))+kpi('Taux d\'activation',taux)+kpi('Convertis en client',f(st&&st.converties))+kpi('Délai moyen',st&&st.delai_moyen_min!=null?f(st.delai_moyen_min)+' min':'—')+'</div>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'+kpi('⏳ À activer',f(nbAttente))+kpi('Inscrits',f(st&&st.total))+kpi('Activés',f(st&&st.actives))+kpi('Taux d\'activation',taux)+kpi('Convertis en client',f(st&&st.converties))+kpi('Délai moyen',st&&st.delai_moyen_min!=null?f(st.delai_moyen_min)+' min':'—')+'</div>'
     +(lignesLog?'<div style="overflow-x:auto;margin-bottom:12px"><table class="client-table"><thead><tr><th>Logiciel</th><th style="text-align:right">Inscrits</th><th style="text-align:right">Activés</th><th style="text-align:right">Taux</th><th style="text-align:right">Clients</th></tr></thead><tbody>'+lignesLog+'</tbody></table></div>':'')
-    +(lignes?'<div style="overflow-x:auto;margin-bottom:12px"><table class="client-table"><thead><tr><th>Date</th><th>Logiciel</th><th>Prospect</th><th>Contact</th><th>Statut</th><th></th></tr></thead><tbody>'+lignes+'</tbody></table></div>':'<div style="font-size:12px;color:var(--muted);margin-bottom:12px">Aucun compte démo pour l\'instant.</div>')
-    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select class="form-input" id="dc-log" style="width:auto;min-width:220px">'+opts+'</select><button class="btn btn-primary btn-sm" id="dc-cle">🔑 Créer / renouveler la clé</button><button class="btn btn-sm" id="dc-rev">Révoquer</button></div>'
+    +apHtml+(lignes?'<div style="overflow-x:auto;margin-bottom:12px"><table class="client-table"><thead><tr><th>Date</th><th>Logiciel</th><th>Prospect</th><th>Contact</th><th>Statut</th><th></th></tr></thead><tbody>'+lignes+'</tbody></table></div>':'<div style="font-size:12px;color:var(--muted);margin-bottom:12px">Aucun compte démo pour l\'instant.</div>')
+    +'<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;color:var(--muted)">🔧 ERP réel : clés API (avancé)</summary><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><select class="form-input" id="dc-log" style="width:auto;min-width:220px">'+opts+'</select><button class="btn btn-primary btn-sm" id="dc-cle">🔑 Créer / renouveler la clé</button><button class="btn btn-sm" id="dc-rev">Révoquer</button></div></details>'
     +(_dc.cleNouvelle?'<div style="margin-top:8px;padding:8px 10px;background:var(--warning-l);border-radius:var(--r-sm);font-size:12px">Clé de <b>'+E(_dc.cleNouvelle.logiciel)+'</b> (affichée une seule fois, à coller dans les secrets de l\'ERP : <code>SANIX_DEMO_KEY</code>) :<br><code id="dc-cle-val" style="user-select:all;word-break:break-all">'+E(_dc.cleNouvelle.cle)+'</code></div>':'')
     +(_dc.msg?'<div style="font-size:12px;margin-top:6px">'+_dc.msg+'</div>':'');
   const sel=document.getElementById('dc-log'); if(_dc.choix&&sel) sel.value=_dc.choix; if(sel) sel.onchange=()=>{ _dc.choix=sel.value; };
@@ -11364,6 +11368,15 @@ async function demoComptesRender(rafraichir){
     try{ await _dcRpc('crm_demo_cle_revoquer',{p_logiciel:l}); _dc.cleNouvelle=null; _dc.msg='✅ Clé révoquée.'; _dc.choix=l; }catch(e){ _dc.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
     demoComptesRender(true);
   };
+  const fermer=document.getElementById('dc-ap-x'); if(fermer) fermer.onclick=()=>{ _dc.apercu=null; demoComptesRender(); };
+  el.querySelectorAll('[data-appr]').forEach(b=>{ b.onclick=async()=>{
+    const auto=b.getAttribute('data-mode')==='auto';
+    if(auto&&!confirm('Envoyer maintenant le code d\'activation au prospect ?')) return;
+    b.disabled=true;
+    try{ _dc.apercu=await aisApi('/functions/v1/demo-activation',{method:'POST',body:JSON.stringify({action:'approuver',id:b.getAttribute('data-appr'),envoi:auto?'auto':'manuel'}),timeout:30000}); _dc.msg=''; showToast(auto?'✅ Code envoyé au prospect':'📲 Code créé : envoyez le message'); }
+    catch(e){ _dc.apercu=null; _dc.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
+    demoComptesRender(true);
+  }; });
   el.querySelectorAll('[data-conv]').forEach(b=>{ b.onclick=async()=>{
     if(!confirm('Transformer ce compte démo en client ?')) return;
     try{ await _dcRpc('crm_demo_convertir',{p_id:b.getAttribute('data-conv')}); showToast('🏆 Compte converti en client'); }catch(e){ showToast('❌ '+e.message); }

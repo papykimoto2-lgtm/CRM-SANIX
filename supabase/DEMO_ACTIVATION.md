@@ -1,5 +1,14 @@
 # Activation des comptes démo (tous les logiciels)
 
+## Flux des démos publiques : activation manuelle (le plus simple, sans clé)
+1. Le prospect (contacté par un commercial ou un agent, puis arrivé par la landing page) ouvre `demo/<logiciel>.html` et crée son compte démo (nom, contact WhatsApp ou e-mail).
+2. Vous êtes alerté : e-mail (`DEMO_NOTIF_EMAIL`) et/ou WhatsApp (`DEMO_NOTIF_WHATSAPP` + modèle `DEMO_NOTIF_WA_TEMPLATE` à 2 variables : prospect, logiciel). Dans tous les cas la demande apparaît dans le CRM : *Campagnes & Démos → Démos → Comptes démo* (ligne ⏳ À activer).
+3. Vous cliquez **✅ Activer et envoyer** (le code part tout seul par le canal du prospect) ou **📲 Envoyer moi-même** (message prêt avec le lien d'activation, bouton WhatsApp).
+4. Le prospect clique le lien (`…/demo/<logiciel>.html?a=<session>.<code>`) ou saisit le code : compte activé, compté dans les stats. Code valable 24 h, 5 essais.
+5. Quand il commande : bouton **Convertir en client**.
+
+Réglages (secrets Supabase → Edge Functions) : `DEMO_NOTIF_EMAIL`, `DEMO_NOTIF_WHATSAPP`, `DEMO_NOTIF_WA_TEMPLATE` (facultatif), `DEMO_BASE_URL` (défaut `https://crm-sanix.vercel.app`). Aucune variable Vercel obligatoire ; `DEMO_GATE_OFF=1` coupe la barrière. Les clés API ci-dessous ne servent que pour les ERP réels (serveur à serveur).
+
 Parcours : le prospect s'inscrit sur la démo d'un ERP → le CRM lui envoie un code à 6 chiffres (e-mail ou WhatsApp) → il le saisit dans l'ERP → le compte est **activé** et compté dans le CRM → après la vente, **Convertir en client**.
 
 ## Côté CRM (une fois)
