@@ -21,3 +21,6 @@ verify_jwt = false
 
 [functions.crm-recouvrement]
 verify_jwt = false
+
+[functions.demo-activation]
+verify_jwt = false

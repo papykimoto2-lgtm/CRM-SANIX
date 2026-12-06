@@ -2817,6 +2817,9 @@ Seriez-vous disponible pour une démonstration {rdv} ?
       <!-- Adresse stable de la démo (branche Git « demo » sur Vercel) -->
       <div class="card" id="demo-adresse" style="padding:14px 16px;margin-bottom:16px"></div>
 
+      <!-- Comptes démo des logiciels : inscriptions, activations par code, conversion en client -->
+      <div class="card" id="demo-comptes" style="padding:14px 16px;margin-bottom:16px"></div>
+
       <!-- Barre de progression marche en avant -->
       <div style="display:flex;gap:0;border-radius:var(--r-sm);overflow:hidden;margin-bottom:20px;height:28px">
         <div style="flex:1;background:#94A3B8;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff">① PROSPECT</div>
@@ -11320,8 +11323,56 @@ async function demoEnregistrer(attribuer){
   }catch(e){ _demo.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
   _demo.busy=false; demoBrancheRender(true);
 }
+/** Carte « Comptes démo » : inscriptions, activations par code (e-mail / WhatsApp), conversion en client, clés API des ERP. Données : fonctions SQL crm_demo_* (opérateurs). */
+const _dc={stats:null,comptes:[],cles:[],msg:'',cleNouvelle:null,erreur:''};
+function demoSlugs(){ const s=new Set(Array.isArray(window.PAGES_PUBLIQUES)?window.PAGES_PUBLIQUES:[]); (LOGICIELS||[]).forEach(l=>{ const x=landingSlug(l.nom); if(x) s.add(x); }); return [...s].sort(); }
+const _dcRpc=(fn,body)=>aisApi('/rest/v1/rpc/'+fn,{method:'POST',body:JSON.stringify(body||{}),timeout:20000});
+async function demoComptesRender(rafraichir){
+  const el=document.getElementById('demo-comptes'); if(!el) return;
+  const E=_demoE;
+  if(rafraichir){
+    try{
+      const r=await Promise.all([_dcRpc('crm_demo_stats',{p_jours:30}),aisApi('/rest/v1/crm_demo_comptes?select=id,logiciel,nom,entreprise,email,telephone,canal,statut,created_at,activated_at&order=created_at.desc&limit=30'),_dcRpc('crm_demo_cles_etat')]);
+      _dc.stats=r[0]; _dc.comptes=r[1]||[]; _dc.cles=r[2]||[]; _dc.erreur='';
+    }catch(e){ _dc.erreur=e.message; }
+  }
+  const st=_dc.stats, f=n=>Number(n||0).toLocaleString('fr-FR');
+  const taux=st&&st.total?Math.round(100*st.actives/st.total)+' %':'—';
+  const kpi=(l,v)=>'<div style="flex:1;min-width:110px;background:var(--bg);border-radius:var(--r-sm);padding:8px 10px"><div style="font-size:11px;color:var(--muted)">'+l+'</div><div style="font-size:20px;font-weight:700">'+v+'</div></div>';
+  const LBL={cree:'Créé',code_envoye:'Code envoyé',active:'✅ Activé',converti:'🏆 Client'};
+  const cles=new Map(_dc.cles.map(c=>[c.logiciel,c]));
+  const lignesLog=(st&&st.par_logiciel||[]).map(x=>'<tr><td>'+E(x.logiciel)+'</td><td style="text-align:right">'+f(x.crees)+'</td><td style="text-align:right">'+f(x.actives)+'</td><td style="text-align:right">'+(x.crees?Math.round(100*x.actives/x.crees)+' %':'—')+'</td><td style="text-align:right">'+f(x.convertis)+'</td></tr>').join('');
+  const lignes=_dc.comptes.map(c=>'<tr><td>'+E(new Date(c.created_at).toLocaleDateString('fr-FR'))+'</td><td>'+E(c.logiciel)+'</td><td>'+E(c.entreprise||c.nom||'—')+'</td><td>'+(c.canal==='whatsapp'?'📱 ':'✉️ ')+E(c.canal==='whatsapp'?c.telephone:c.email)+'</td><td>'+E(LBL[c.statut]||c.statut)+'</td><td>'+(c.statut==='active'?'<button class="btn btn-sm" data-conv="'+E(c.id)+'">Convertir en client</button>':'')+'</td></tr>').join('');
+  const opts=demoSlugs().map(x=>'<option value="'+E(x)+'">'+E(x)+(cles.get(x)?(cles.get(x).actif?' · clé active':' · clé révoquée'):'')+'</option>').join('');
+  el.innerHTML='<div style="font-weight:700;margin-bottom:4px">🔑 Comptes démo des logiciels</div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-bottom:10px">Inscription dans l\'ERP → code à 6 chiffres envoyé par e-mail ou WhatsApp → activation. Guide : <code>supabase/DEMO_ACTIVATION.md</code></div>'
+    +(_dc.erreur?'<div style="font-size:12px;color:#dc2626;margin-bottom:8px">⚠️ '+E(_dc.erreur)+' (migration <code>20270134000000</code> appliquée ? session opérateur ouverte ?)</div>':'')
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">'+kpi('Inscrits',f(st&&st.total))+kpi('Activés',f(st&&st.actives))+kpi('Taux d\'activation',taux)+kpi('Convertis en client',f(st&&st.converties))+kpi('Délai moyen',st&&st.delai_moyen_min!=null?f(st.delai_moyen_min)+' min':'—')+'</div>'
+    +(lignesLog?'<div style="overflow-x:auto;margin-bottom:12px"><table class="client-table"><thead><tr><th>Logiciel</th><th style="text-align:right">Inscrits</th><th style="text-align:right">Activés</th><th style="text-align:right">Taux</th><th style="text-align:right">Clients</th></tr></thead><tbody>'+lignesLog+'</tbody></table></div>':'')
+    +(lignes?'<div style="overflow-x:auto;margin-bottom:12px"><table class="client-table"><thead><tr><th>Date</th><th>Logiciel</th><th>Prospect</th><th>Contact</th><th>Statut</th><th></th></tr></thead><tbody>'+lignes+'</tbody></table></div>':'<div style="font-size:12px;color:var(--muted);margin-bottom:12px">Aucun compte démo pour l\'instant.</div>')
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select class="form-input" id="dc-log" style="width:auto;min-width:220px">'+opts+'</select><button class="btn btn-primary btn-sm" id="dc-cle">🔑 Créer / renouveler la clé</button><button class="btn btn-sm" id="dc-rev">Révoquer</button></div>'
+    +(_dc.cleNouvelle?'<div style="margin-top:8px;padding:8px 10px;background:var(--warning-l);border-radius:var(--r-sm);font-size:12px">Clé de <b>'+E(_dc.cleNouvelle.logiciel)+'</b> (affichée une seule fois, à coller dans les secrets de l\'ERP : <code>SANIX_DEMO_KEY</code>) :<br><code id="dc-cle-val" style="user-select:all;word-break:break-all">'+E(_dc.cleNouvelle.cle)+'</code></div>':'')
+    +(_dc.msg?'<div style="font-size:12px;margin-top:6px">'+_dc.msg+'</div>':'');
+  const sel=document.getElementById('dc-log'); if(_dc.choix&&sel) sel.value=_dc.choix; if(sel) sel.onchange=()=>{ _dc.choix=sel.value; };
+  document.getElementById('dc-cle').onclick=async()=>{
+    const l=sel.value; if(!l||!confirm('Créer une nouvelle clé pour « '+l+' » ?\n\nL\'ancienne clé cessera de fonctionner.')) return;
+    try{ _dc.cleNouvelle={logiciel:l,cle:await _dcRpc('crm_demo_cle_creer',{p_logiciel:l})}; _dc.msg=''; _dc.choix=l; }catch(e){ _dc.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
+    demoComptesRender(true);
+  };
+  document.getElementById('dc-rev').onclick=async()=>{
+    const l=sel.value; if(!l||!confirm('Révoquer la clé de « '+l+' » ? L\'ERP ne pourra plus envoyer de codes.')) return;
+    try{ await _dcRpc('crm_demo_cle_revoquer',{p_logiciel:l}); _dc.cleNouvelle=null; _dc.msg='✅ Clé révoquée.'; _dc.choix=l; }catch(e){ _dc.msg='<span style="color:#dc2626">❌ '+E(e.message)+'</span>'; }
+    demoComptesRender(true);
+  };
+  el.querySelectorAll('[data-conv]').forEach(b=>{ b.onclick=async()=>{
+    if(!confirm('Transformer ce compte démo en client ?')) return;
+    try{ await _dcRpc('crm_demo_convertir',{p_id:b.getAttribute('data-conv')}); showToast('🏆 Compte converti en client'); }catch(e){ showToast('❌ '+e.message); }
+    demoComptesRender(true);
+  }; });
+}
 function initPresentations() {
   try{ demoBrancheRender(true); }catch(e){}
+  try{ demoComptesRender(true); }catch(e){}
   renderPresStats();
   renderPresentations();
   populatePresFilters();

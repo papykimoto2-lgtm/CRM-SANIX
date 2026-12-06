@@ -127,7 +127,7 @@ async function sendTemplate(d, op, i) {
   const preview = String(i.preview ?? "").trim();
   if (!preview || preview.length > 4096) throw new WaError(400, "Texte du message vide ou trop long");
   const { token, phoneId } = exigerConfig(d);
-  await garde(d, to, { template });
+  await garde(d, to, i.allowRepeat ? void 0 : { template });
   const payload = {
     messaging_product: "whatsapp",
     recipient_type: "individual",

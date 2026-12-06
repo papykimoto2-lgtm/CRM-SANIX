@@ -92,7 +92,7 @@ async function poster(d: Deps, phoneId: string, token: string, payload: unknown)
 }
 
 // ───────────────────────── Envoi ─────────────────────────
-export type SendTemplateInput = { client_rid?: string | null; to: string; template: string; lang?: string; params?: unknown[]; preview: string; consent: boolean };
+export type SendTemplateInput = { client_rid?: string | null; to: string; template: string; lang?: string; params?: unknown[]; preview: string; consent: boolean; allowRepeat?: boolean };
 /** Envoie un modèle approuvé à un prospect. `preview` = le texte tel que le destinataire le lira (conservé dans l'historique). */
 export async function sendTemplate(d: Deps, op: { user_id: string | null; nom: string }, i: SendTemplateInput): Promise<{ id: string; wa_message_id: string }> {
   if (i.consent !== true) throw new WaError(400, "Confirmez que le destinataire a accepté d'être contacté sur WhatsApp");
@@ -103,7 +103,7 @@ export async function sendTemplate(d: Deps, op: { user_id: string | null; nom: s
   if (params.some((p) => !p)) throw new WaError(400, "Une variable du modèle est vide : le message n'est pas prêt");
   const preview = String(i.preview ?? "").trim(); if (!preview || preview.length > 4096) throw new WaError(400, "Texte du message vide ou trop long");
   const { token, phoneId } = exigerConfig(d);
-  await garde(d, to, { template });
+  await garde(d, to, i.allowRepeat ? undefined : { template });
   const payload = { messaging_product: "whatsapp", recipient_type: "individual", to, type: "template",
     template: { name: template, language: { code: lang }, ...(params.length ? { components: [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] } : {}) } };
   const base: MsgRow = { client_rid: i.client_rid ?? null, to_phone: to, kind: "template", template, body: preview, sent_by: op.nom, sent_by_user: op.user_id ?? null, consent_by: op.nom, wa_message_id: null, status: "envoye", error: null };

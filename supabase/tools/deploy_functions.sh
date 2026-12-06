@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REF="${PROJECT_REF:-izgpvhwhbrgeagjfhfli}"
 API="${API_BASE:-https://api.supabase.com}/v1/projects/$REF"
 FN="${FUNCTIONS_BASE:-https://$REF.supabase.co/functions/v1}"
-NAMES=(ai-company ai-sales-director whatsapp-webhook crm-recouvrement)
+NAMES=(ai-company ai-sales-director whatsapp-webhook crm-recouvrement demo-activation)
 # Fonctions appelées uniquement par un opérateur connecté (JWT) : Verify JWT ACTIF (défense en profondeur ; requireOperator reste exécuté).
 JWT_NAMES=(ai-jarvis crm-whatsapp crm-vercel)
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
