@@ -2,7 +2,7 @@
 
 ## Flux des démos publiques : activation manuelle (le plus simple, sans clé)
 1. Le prospect (contacté par un commercial ou un agent, puis arrivé par la landing page) ouvre `demo/<logiciel>.html` et crée son compte démo (nom, contact WhatsApp ou e-mail).
-2. Vous êtes alerté : e-mail (`DEMO_NOTIF_EMAIL`) et/ou WhatsApp (`DEMO_NOTIF_WHATSAPP` + modèle `DEMO_NOTIF_WA_TEMPLATE` à 2 variables : prospect, logiciel). Dans tous les cas la demande apparaît dans le CRM : *Campagnes & Démos → Démos → Comptes démo* (ligne ⏳ À activer).
+2. Après sa demande, la page lui propose **📲 Envoyer ma demande sur WhatsApp** : il vous écrit directement (hors application) avec son nom et son contact. Vous êtes aussi alerté, en option : e-mail (`DEMO_NOTIF_EMAIL`) et/ou WhatsApp (`DEMO_NOTIF_WHATSAPP` + modèle `DEMO_NOTIF_WA_TEMPLATE` à 2 variables : prospect, logiciel). Dans tous les cas la demande apparaît dans le CRM : *Campagnes & Démos → Démos → Comptes démo* (ligne ⏳ À activer).
 3. Vous cliquez **✅ Activer et envoyer** (le code part tout seul par le canal du prospect) ou **📲 Envoyer moi-même** (message prêt avec le lien d'activation, bouton WhatsApp).
 4. Le prospect clique le lien (`…/demo/<logiciel>.html?a=<session>.<code>`) ou saisit le code : compte activé, compté dans les stats. Code valable 24 h, 5 essais.
 5. Quand il commande : bouton **Convertir en client**.
