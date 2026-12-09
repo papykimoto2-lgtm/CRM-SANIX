@@ -234,6 +234,39 @@ Deno.serve(async (req) => {
     }
     r.actions = r.actions.filter((a) => a.type !== "rechercher" && a.type !== "memorise_web");
     r.actions = await revalider(r.actions.filter((a) => a.type !== "memorise" || groundedIn(a.texte, message)));
+    const transmission = r.actions.find((x) => x.type === "transmettre_dg");
+    if (transmission && transmission.type === "transmettre_dg") {
+      const normalized = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+      const demandeExplicite = /\\b(transmets?|transmettre|remonte|remonter|signale|signaler|demande)\\b.{0,100}\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b|\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b.{0,100}\\b(transmets?|transmettre|remonte|remonter|signale|signaler)\\b/i.test(normalized);
+      const { data: gov } = await db().from("ai_governance").select("jarvis_autonomie_interne").eq("id", 1).maybeSingle();
+      if (!demandeExplicite || gov?.jarvis_autonomie_interne !== true) {
+        r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+        r.reply += " Je n'ai pas transmis la demande : l'autorisation interne manque ou la formulation n'est pas explicite.";
+      } else {
+        const { data: budget, error: budgetError } = await db().rpc("ai_budget_check", { p_agent: null });
+        if (budgetError || !budget || budget.ok === false) {
+          r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+          r.reply += " Je n'ai pas transmis la demande : contrôle budgétaire indisponible ou plafond atteint.";
+        } else {
+          const contenu = "[Remontée interne de Jarvis — demandée explicitement par le Président] " + transmission.texte;
+          const response = await fetch(env("SUPABASE_URL") + "/functions/v1/ai-company", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": req.headers.get("authorization") ?? "" },
+            body: JSON.stringify({ action: "instruction", contenu, origine: "jarvis_auto" }),
+          });
+          const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+          if (!response.ok || result.ok !== true || typeof result.task_id !== "string") {
+            r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+            r.reply += " La transmission au directeur général a échoué : " + String(result.raison ?? result.error ?? "service indisponible").slice(0, 180);
+          } else {
+            await audit({ agent: "jarvis", action: "jarvis_transmission_dg", task_id: result.task_id, payload: { par: op.user_id, apercu: transmission.texte.slice(0, 180) } });
+            r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+            r.reply += " Demande transmise au directeur général. Le traitement sera suivi dans les missions.";
+          }
+        }
+      }
+    }
+
     await audit({ agent: "jarvis", action: "jarvis_reponse", ok: true, payload: { par: op.user_id, nb_actions: r.actions.length, types: r.actions.map((a) => a.type), finance: !!context.finance } });
     // Le tour est ajouté au fil (message du président, puis réponse avec les actions proposées) : il survit au rechargement de la page.
     const proposees = r.actions.filter((a) => a.type !== "memorise").map((a) => a.type);

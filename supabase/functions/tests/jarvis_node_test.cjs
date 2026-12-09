@@ -16,6 +16,7 @@ assert.deepStrictEqual(ok.actions.map((a) => a.type), ["zoom_in", "focus_agent",
 assert.strictEqual(ok.actions[2].priorite, 5, "priorité bornée");
 assert.strictEqual(J.parseReply("pas du json", known).actions.length, 0);
 assert.strictEqual(J.parseReply('{"reply":"x","actions":[{"type":"propose_instruction","texte":"Prépare un plan AutoGarage"}]}', known).actions[0].texte, "Prépare un plan AutoGarage");
+assert.deepStrictEqual(J.parseReply(JSON.stringify({ reply: "Transmission", actions: [{ type: "transmettre_dg", texte: "Diagnostiquer les missions bloquées et proposer un plan de reprise." }] }), known).actions, [{ type: "transmettre_dg", texte: "Diagnostiquer les missions bloquées et proposer un plan de reprise." }], "transmission interne au DG reconnue");
 const h = J.cleanHistory([{ role: "assistant", content: "a" }, { role: "user", content: "u1" }, { role: "user", content: "u2" }, { role: "assistant", content: "r" }, { role: "system", content: "x" }]);
 assert.deepStrictEqual(h.map((m) => m.role), ["user", "assistant"], "historique : commence par user, alternance stricte"); assert.strictEqual(h[0].content, "u1 u2");
 const rp = J.parseReply(JSON.stringify({ reply: "ok", actions: [{ type: "propose_report", agent_id: "a1", jours: 99 }, { type: "propose_report_now", rapport: "hebdomadaire" }, { type: "propose_report_now", rapport: "annuel" }] }), known);
