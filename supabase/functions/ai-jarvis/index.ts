@@ -6,6 +6,9 @@ import type { WebHit } from "../_shared/recherche.ts";
 import { searchWithFallback } from "../_shared/recherche_claude.ts";
 import { buildContext, cleanHistory, fenetreTemporelle, groundedIn, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownDemandeIds, knownIds, parseReply, rappelRefs, SYSTEM } from "../_shared/company/jarvis.ts";
 import { commissions, compta, FINANCE_LIMITES, knownFinanceIds, levee } from "../_shared/company/jarvis_finance.ts";
+import { createInstructionTask, runTask } from "../_shared/company/engine.ts";
+import { runBudgetMs } from "../_shared/company/tick.ts";
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 
 // Financial snapshot is built server-side after requireOperator: never trust browser-supplied financial figures.
@@ -234,6 +237,36 @@ Deno.serve(async (req) => {
     }
     r.actions = r.actions.filter((a) => a.type !== "rechercher" && a.type !== "memorise_web");
     r.actions = await revalider(r.actions.filter((a) => a.type !== "memorise" || groundedIn(a.texte, message)));
+    const transmission = r.actions.find((x) => x.type === "transmettre_dg");
+    if (transmission && transmission.type === "transmettre_dg") {
+      const normalized = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
+      const demandeExplicite = /\\b(transmets?|transmettre|remonte|remonter|signale|signaler|demande)\\b.{0,100}\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b|\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b.{0,100}\\b(transmets?|transmettre|remonte|remonter|signale|signaler)\\b/i.test(normalized);
+      const { data: gov } = await db().from("ai_governance").select("jarvis_autonomie_interne").eq("id", 1).maybeSingle();
+      if (!demandeExplicite || gov?.jarvis_autonomie_interne !== true) {
+        r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+        r.reply += " Je n'ai pas transmis la demande : l'autorisation interne manque ou la formulation n'est pas explicite.";
+      } else {
+        const { data: budget, error: budgetError } = await db().rpc("ai_budget_check", { p_agent: null });
+        if (budgetError || !budget || budget.ok === false) {
+          r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+          r.reply += " Je n'ai pas transmis la demande : contrôle budgétaire indisponible ou plafond atteint.";
+        } else {
+          const contenu = "[Remontée interne de Jarvis — demandée explicitement par le Président] " + transmission.texte;
+          const created = await createInstructionTask(contenu, op.user_id);
+          if ("erreur" in created) {
+            r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+            r.reply += " La transmission au directeur général a échoué : " + created.erreur;
+          } else {
+            await audit({ agent: "jarvis", action: "jarvis_transmission_dg", task_id: created.task_id, payload: { par: op.user_id, apercu: transmission.texte.slice(0, 180) } });
+            EdgeRuntime.waitUntil(runTask(created.task_id, { deadline: Date.now() + runBudgetMs() }).catch((e) =>
+              audit({ agent: "jarvis", action: "jarvis_transmission_dg_erreur", task_id: created.task_id, ok: false, payload: { erreur: errMsg(e) } })));
+            r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
+            r.reply += " Demande transmise au directeur général. Le traitement sera suivi dans les missions.";
+          }
+        }
+      }
+    }
+
     await audit({ agent: "jarvis", action: "jarvis_reponse", ok: true, payload: { par: op.user_id, nb_actions: r.actions.length, types: r.actions.map((a) => a.type), finance: !!context.finance } });
     // Le tour est ajouté au fil (message du président, puis réponse avec les actions proposées) : il survit au rechargement de la page.
     const proposees = r.actions.filter((a) => a.type !== "memorise").map((a) => a.type);
