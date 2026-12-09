@@ -6,9 +6,6 @@ import type { WebHit } from "../_shared/recherche.ts";
 import { searchWithFallback } from "../_shared/recherche_claude.ts";
 import { buildContext, cleanHistory, fenetreTemporelle, groundedIn, JARVIS_FORMAT, type JarvisAction, knownCrmIds, knownDemandeIds, knownIds, parseReply, rappelRefs, SYSTEM } from "../_shared/company/jarvis.ts";
 import { commissions, compta, FINANCE_LIMITES, knownFinanceIds, levee } from "../_shared/company/jarvis_finance.ts";
-import { createInstructionTask, runTask } from "../_shared/company/engine.ts";
-import { runBudgetMs } from "../_shared/company/tick.ts";
-declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
 
 // Financial snapshot is built server-side after requireOperator: never trust browser-supplied financial figures.
@@ -252,14 +249,17 @@ Deno.serve(async (req) => {
           r.reply += " Je n'ai pas transmis la demande : contrôle budgétaire indisponible ou plafond atteint.";
         } else {
           const contenu = "[Remontée interne de Jarvis — demandée explicitement par le Président] " + transmission.texte;
-          const created = await createInstructionTask(contenu, op.user_id);
-          if ("erreur" in created) {
+          const response = await fetch(env("SUPABASE_URL") + "/functions/v1/ai-company", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": req.headers.get("authorization") ?? "" },
+            body: JSON.stringify({ action: "instruction", contenu, origine: "jarvis_auto" }),
+          });
+          const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+          if (!response.ok || result.ok !== true || typeof result.task_id !== "string") {
             r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
-            r.reply += " La transmission au directeur général a échoué : " + created.erreur;
+            r.reply += " La transmission au directeur général a échoué : " + String(result.raison ?? result.error ?? "service indisponible").slice(0, 180);
           } else {
-            await audit({ agent: "jarvis", action: "jarvis_transmission_dg", task_id: created.task_id, payload: { par: op.user_id, apercu: transmission.texte.slice(0, 180) } });
-            EdgeRuntime.waitUntil(runTask(created.task_id, { deadline: Date.now() + runBudgetMs() }).catch((e) =>
-              audit({ agent: "jarvis", action: "jarvis_transmission_dg_erreur", task_id: created.task_id, ok: false, payload: { erreur: errMsg(e) } })));
+            await audit({ agent: "jarvis", action: "jarvis_transmission_dg", task_id: result.task_id, payload: { par: op.user_id, apercu: transmission.texte.slice(0, 180) } });
             r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
             r.reply += " Demande transmise au directeur général. Le traitement sera suivi dans les missions.";
           }
