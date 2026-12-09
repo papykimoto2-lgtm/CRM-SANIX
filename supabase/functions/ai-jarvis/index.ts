@@ -236,8 +236,8 @@ Deno.serve(async (req) => {
     r.actions = await revalider(r.actions.filter((a) => a.type !== "memorise" || groundedIn(a.texte, message)));
     const transmission = r.actions.find((x) => x.type === "transmettre_dg");
     if (transmission && transmission.type === "transmettre_dg") {
-      const normalized = message.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
-      const demandeExplicite = /\\b(transmets?|transmettre|remonte|remonter|signale|signaler|demande)\\b.{0,100}\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b|\\b(au\\s+dg|au\\s+directeur\\s+general|directeur\\s+general)\\b.{0,100}\\b(transmets?|transmettre|remonte|remonter|signale|signaler)\\b/i.test(normalized);
+      const normalized = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const demandeExplicite = /\b(transmets?|transmettre|remonte|remonter|signale|signaler|demande)\b.{0,100}\b(au\s+dg|au\s+directeur\s+general|directeur\s+general)\b|\b(au\s+dg|au\s+directeur\s+general|directeur\s+general)\b.{0,100}\b(transmets?|transmettre|remonte|remonter|signale|signaler)\b/i.test(normalized);
       const { data: gov } = await db().from("ai_governance").select("jarvis_autonomie_interne").eq("id", 1).maybeSingle();
       if (!demandeExplicite || gov?.jarvis_autonomie_interne !== true) {
         r.actions = r.actions.filter((x) => x.type !== "transmettre_dg");
