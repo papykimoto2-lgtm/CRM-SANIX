@@ -72,6 +72,55 @@ function paramTexte(s) {
   return String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 1024);
 }
 var graph = (d) => "https://graph.facebook.com/" + (d.env("WHATSAPP_GRAPH_VERSION") || VERSION_GRAPH);
+async function verifierConnexion(env2 = (name) => Deno.env.get(name) ?? "", fetcher = fetch) {
+  const token = env2("WHATSAPP_TOKEN").trim();
+  const phoneId = env2("WHATSAPP_PHONE_NUMBER_ID").trim();
+  const missing = ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"].filter((name) => !env2(name).trim());
+  if (missing.length) {
+    return { configured: false, valid: false, missing, error_message: "Secrets WhatsApp absents : " + missing.join(", ") };
+  }
+  const version = env2("WHATSAPP_GRAPH_VERSION") || VERSION_GRAPH;
+  const url = "https://graph.facebook.com/" + version + "/" + encodeURIComponent(phoneId) + "?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status";
+  try {
+    const response = await fetcher(url, {
+      method: "GET",
+      headers: { "Authorization": "Bearer " + token, "Accept": "application/json" },
+      signal: AbortSignal.timeout(1e4)
+    });
+    const raw = await response.text().catch(() => "");
+    let body = {};
+    try {
+      body = JSON.parse(raw);
+    } catch {
+    }
+    const error = body.error && typeof body.error === "object" ? body.error : {};
+    if (!response.ok || error.message) {
+      return {
+        configured: true,
+        valid: false,
+        http_status: response.status,
+        error_code: typeof error.code === "number" ? error.code : null,
+        error_subcode: typeof error.error_subcode === "number" ? error.error_subcode : null,
+        error_message: String(error.message || raw.slice(0, 300) || "Meta a refus\xE9 l'authentification.").slice(0, 300)
+      };
+    }
+    const returnedId = String(body.id ?? "");
+    if (returnedId !== phoneId) {
+      return { configured: true, valid: false, http_status: response.status, error_message: "Meta n'a pas confirm\xE9 l'identifiant du num\xE9ro configur\xE9." };
+    }
+    return {
+      configured: true,
+      valid: true,
+      http_status: response.status,
+      phone_number_id: returnedId,
+      display_phone_number: typeof body.display_phone_number === "string" ? body.display_phone_number : void 0,
+      verified_name: typeof body.verified_name === "string" ? body.verified_name : void 0,
+      quality_rating: typeof body.quality_rating === "string" ? body.quality_rating : void 0
+    };
+  } catch (error) {
+    return { configured: true, valid: false, error_message: ("Connexion Meta impossible : " + String(error instanceof Error ? error.message : error)).slice(0, 300) };
+  }
+}
 function etat(d) {
   const manquants = ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"].filter((n) => !d.env(n));
   return { configure: manquants.length === 0, manquants, webhook: !!(d.env("WHATSAPP_VERIFY_TOKEN") && d.env("WHATSAPP_APP_SECRET")) };
@@ -254,6 +303,7 @@ Deno.serve(async (req) => {
     const action = String(body.action ?? "");
     const op = await requireOperator(req);
     if (action === "status") return json(req, etat(deps));
+    if (action === "verify_connection") return json(req, { ok: true, connection: await verifierConnexion((name) => Deno.env.get(name) ?? "") });
     if (action === "send_template") {
       const r = await sendTemplate(deps, op, {
         client_rid: typeof body.client_rid === "string" ? body.client_rid.slice(0, 80) : null,
