@@ -3,7 +3,7 @@
 // Les accusés (remis / lu) et les réponses des prospects arrivent par la fonction `whatsapp-webhook` (signature HMAC de Meta).
 // Secrets Edge : WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID (communs avec les agents IA) ; facultatif : WHATSAPP_GRAPH_VERSION.
 import { cors, errMsg, HttpError, json, requireOperator } from "../_shared/core.ts";
-import { etat, sendTemplate, sendText, WaError } from "../_shared/wacrm.ts";
+import { etat, verifierConnexion, sendTemplate, sendText, WaError } from "../_shared/wacrm.ts";
 import { deps } from "../_shared/wacrm_store.ts";
 
 
@@ -21,6 +21,7 @@ Deno.serve(async (req) => {
     const action = String(body.action ?? "");
     const op = await requireOperator(req);
     if (action === "status") return json(req, etat(deps));
+    if (action === "verify_connection") return json(req, { ok: true, connection: await verifierConnexion((name) => Deno.env.get(name) ?? "") });
     if (action === "send_template") {
       const r = await sendTemplate(deps, op, {
         client_rid: typeof body.client_rid === "string" ? body.client_rid.slice(0, 80) : null, to: String(body.to ?? ""), template: String(body.template ?? ""),
