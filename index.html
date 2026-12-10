@@ -2293,7 +2293,7 @@ Seriez-vous disponible pour une démonstration {rdv} ?
           <div class="card" style="margin-bottom:16px">
             <div class="card-header">
               <span class="card-title">📝 Modèles de messages</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><select class="form-input" id="msg-tpl-seg" onchange="msgRenderModeles()" style="width:auto;max-width:48%;font-size:11px"></select><select class="form-input" id="msg-tpl-stage" onchange="msgRenderModeles()" style="width:auto;max-width:48%;font-size:11px"></select></div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><select class="form-input" id="msg-tpl-seg" onchange="msgRenderModeles()" style="width:auto;max-width:48%;font-size:11px"></select><select class="form-input" id="msg-tpl-stage" onchange="msgEtapeChange()" style="width:auto;max-width:48%;font-size:11px"></select></div>
             </div>
             <div id="msg-templates" style="max-height:420px;overflow-y:auto"></div>
           </div>
@@ -9224,6 +9224,19 @@ function msgModeles(){
 function msgSegDominant(){
   const r=(_msg.cible&&_msg.cible.retenus)||[]; if(!r.length) return '';
   const k=fcSegment(r[0].c); return r.every(x=>fcSegment(x.c)===k) ? k : '';
+}
+function msgEtapeChange(){
+  const stage=_msgG('msg-tpl-stage');
+  const seg=document.getElementById('msg-tpl-seg');
+  // Les filtres « généraux » et « personnels » ne contiennent pas les modèles par étape.
+  if(seg && (seg.value==='gen' || seg.value==='perso')) seg.value='';
+  // Un changement d'étape est une demande explicite de charger un modèle correspondant.
+  _msg.tplId=''; _msg.tplTexte='';
+  msgRenderModeles();
+  if(!stage) return;
+  const candidat=msgModeles().find(t=>t.stage===stage && t.canal===_msg.canal);
+  if(candidat) msgChoisirModele(candidat.id);
+  else showToast('Aucun modèle disponible pour cette étape et ce canal.');
 }
 function msgRenderModeles(){
   const el=document.getElementById('msg-templates'); if(!el) return;
