@@ -111,7 +111,7 @@ export async function verifierConnexion(
         http_status: response.status,
         error_code: typeof error.code === "number" ? error.code : null,
         error_subcode: typeof error.error_subcode === "number" ? error.error_subcode : null,
-        error_message: String(error.message ?? raw.slice(0, 300) ?? "Meta a refusé l'authentification.").slice(0, 300),
+        error_message: String(error.message || raw.slice(0, 300) || "Meta a refusé l'authentification.").slice(0, 300),
       };
     }
     const returnedId = String(body.id ?? "");
