@@ -743,6 +743,9 @@ function parseReply(text, knownAgentIds, knownCrm = /* @__PURE__ */ new Set(), k
     } else if (t === "memorise") {
       const texte = clipS(x.texte, 300), cat = String(x.interaction ?? "").trim();
       if (texte.length >= 8 && actions.filter((y) => y.type === "memorise").length < 2) actions.push({ type: "memorise", texte, categorie: cat === "preference" || cat === "decision" ? cat : "fait" });
+    } else if (t === "transmettre_dg") {
+      const texte = clipS(x.texte, 1500);
+      if (texte.length >= 3) actions.push({ type: "transmettre_dg", texte });
     } else if (t === "propose_instruction") {
       const texte = clipS(x.texte, 1500);
       if (texte.length >= 3) actions.push({ type: "propose_instruction", texte });

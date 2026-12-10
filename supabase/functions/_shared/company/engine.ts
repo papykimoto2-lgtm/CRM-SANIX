@@ -5,7 +5,7 @@ import type Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
 import { audit, clip, db, errMsg } from "../core.ts";
 import { BudgetError, callClaude, textOf, TransientLlmError, ProviderBillingError, ProviderConfigurationError, ProviderQuotaError } from "../llm.ts";
 import { loadPortfolio } from "../catalogue.ts";
-import { commercialRules, charterToText, COMPANY_RULES, DG_RULES, MANAGER_METHOD } from "../prompts.ts";
+import { commercialRules, charterToText, COMPANY_RULES, DG_RULES, MANAGER_METHOD, SOURCE_VERIFICATION_RULES } from "../prompts.ts";
 import { CRM_TOOL_NAMES, type CrmCtx, uuidsIn } from "../crm_tools.ts";
 import { type AgentRow, loadGovernance, OPEN_STATES, Org, type TaskRow } from "./org.ts";
 import { type CoCtx, runCompanyTool, toolsFor } from "./tools.ts";
@@ -40,6 +40,7 @@ export async function systemPrompt(agent: AgentRow): Promise<string> {
     agent.niveau === 1 ? DG_RULES : "",
     hasCrm ? commercialRules(await loadPortfolio()) : "",
     `CAHIER DES CHARGES (version ${ch?.version ?? 0})\n${charterToText(ch?.contenu)}`,
+    SOURCE_VERIFICATION_RULES,
   ].filter(Boolean).join("\n\n");
 }
 
