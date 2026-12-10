@@ -74,14 +74,18 @@ Deno.serve(async (req) => {
   }
   if (!inserted) {
     const { data: previous, error: readError } = await db.from("crm_external_events")
-      .select("status, prospect_id").eq("event_id", event.event_id).maybeSingle();
+      .select("status, prospect_id, updated_at, attempts").eq("event_id", event.event_id).maybeSingle();
     if (readError || !previous) return json({ error: "État de l'événement indisponible" }, 500);
     if (previous.status === "done") return json({ ok: true, duplicate: true, prospect_id: previous.prospect_id });
-    if (previous.status === "processing") return json({ ok: true, accepted: true, duplicate: true }, 202);
-    const { error: retryError } = await db.from("crm_external_events").update({
-      status: "processing", attempts: 2, error: null, updated_at: new Date().toISOString(),
-    }).eq("event_id", event.event_id).neq("status", "done");
+    const staleBefore = Date.now() - 120_000;
+    if (previous.status === "processing" && Date.parse(previous.updated_at) > staleBefore) {
+      return json({ ok: true, accepted: true, duplicate: true }, 202);
+    }
+    const { data: reclaimed, error: retryError } = await db.from("crm_external_events").update({
+      status: "processing", attempts: Number(previous.attempts || 1) + 1, error: null, updated_at: new Date().toISOString(),
+    }).eq("event_id", event.event_id).eq("updated_at", previous.updated_at).neq("status", "done").select("event_id").maybeSingle();
     if (retryError) return json({ error: "Reprise de l'événement impossible" }, 500);
+    if (!reclaimed) return json({ ok: true, accepted: true, duplicate: true }, 202);
   }
 
   try {
