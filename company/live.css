@@ -152,6 +152,10 @@ button.alert-item:hover,button.alert-item:focus-visible{border-color:var(--cy);o
 .wa-status.wa-ok i{background:#22C55E;box-shadow:0 0 8px #22C55E}
 .wa-status b{color:var(--tx)}
 .wa-status span{margin-left:auto;color:var(--mute)}
+.wa-verify{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:rgba(8,18,36,.55)}
+.wa-verify>span{font-size:11px;color:var(--mute);min-width:180px;flex:1}
+.wa-verify-btn{border:1px solid var(--cy);border-radius:8px;background:rgba(34,211,238,.08);color:var(--cy);padding:7px 10px;font:inherit;font-size:11px;font-weight:700;cursor:pointer}
+.wa-verify-btn:disabled{opacity:.55;cursor:wait}
 .wa-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .wa-grid>div{padding:8px;border:1px solid var(--line);border-radius:9px;background:rgba(8,18,36,.55);min-width:0}
 .wa-grid b{display:block;font-size:17px;color:var(--cy);font-variant-numeric:tabular-nums}
