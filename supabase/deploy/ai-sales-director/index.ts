@@ -340,9 +340,23 @@ async function sendMail(d, op, i) {
   const { token, email } = await accessToken(d);
   const fromName = String(i.from_name ?? "").replace(/[\r\n"\\]/g, " ").trim().slice(0, 80) || void 0;
   const imageUrl = String(i.image_url ?? "").trim();
-  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new GmailError(400, "URL de photo invalide");
+  let attachments = [];
+  if (imageUrl) {
+    let photo;
+    try {
+      photo = new URL(imageUrl);
+    } catch {
+      throw new GmailError(400, "URL de photo invalide");
+    }
+    if (photo.protocol !== "https:" || photo.hostname !== "images.unsplash.com" || imageUrl.length > 2048) throw new GmailError(400, "Source de photo non autoris\xE9e");
+    const ir = await d.fetch(photo.toString(), { method: "GET" });
+    if (!ir.ok) throw new GmailError(502, "Impossible de r\xE9cup\xE9rer la photo du mod\xE8le");
+    const bytes = new Uint8Array(await ir.arrayBuffer());
+    if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new GmailError(413, "Photo du mod\xE8le trop volumineuse");
+    attachments = [{ filename: "photo-modele.jpg", content: bytes }];
+  }
   const htmlBody = '<div style="font-family:Arial,sans-serif;white-space:pre-wrap">' + body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") + (imageUrl ? '<br><br><img src="' + imageUrl.replace(/&/g, "&amp;").replace(/\\/g, "&#92;").replace(/\\\"/g, "&quot;") + '" alt="Photo" style="max-width:600px;width:100%;height:auto">' : "") + "</div>";
-  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody }));
+  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody, attachments }));
   const base = {
     client_rid: i.client_rid ?? null,
     to_email: to,
