@@ -54,7 +54,7 @@ T("T1 · instruction → organisation → exécution en chaîne → synthèse au
       (p) => {
         respCode = results(p)[0].data.agent_code;
         return reply([
-          use("creer_agent", agentDef("IA Prospect Hunter", "Chercheur de promoteurs", ["recherche_web", "firecrawl_scrape", "create_prospect", "transmettre"], { manager_code: respCode })),
+          use("creer_agent", agentDef("IA Prospect Hunter", "Chercheur de promoteurs", ["firecrawl_scrape", "create_prospect", "transmettre"], { manager_code: respCode })),
           use("creer_agent", agentDef("IA Lead Qualifier", "Qualification commerciale", ["lister_prospects", "update_prospect", "set_stage"], { manager_code: respCode })),
         ]);
       },
@@ -502,37 +502,29 @@ T("T9 · une mission mère ne se clôture pas avec des sous-missions ouvertes", 
 
 
 // ─── T10 · précontrôle des dépendances ──────────────────────────────
-T("T10 · précontrôle Firecrawl : mission de prospection bloquée proprement si dépendance absente", async () => {
+T("T10 · précontrôle : web_fetch natif prioritaire, Firecrawl en repli", async () => {
   await freshDb();
   const previous = Deno.env.get("FIRECRAWL_API_KEY");
   Deno.env.delete("FIRECRAWL_API_KEY");
   try {
-    await mkAgent("hunter_preflight", "Hunter Preflight", 4, "sanix_ai_sales_director",
-      ["recherche_web", "firecrawl_scrape", "create_prospect"]);
+    await mkAgent("hunter_preflight", "Hunter Preflight", 4, "sanix_ai_sales_director", ["create_prospect"]);
     const task = await mkTask("hunter_preflight", "Prospection avec sources vérifiées");
-    eq(await runTask(task, { deadline: Date.now() + 60000 }), "bloquee", "mission bloquée avant tout appel IA");
+    eq(await runTask(task, { deadline: Date.now() + 60000 }), "bloquee", "mission bloquée sans aucun lecteur de page");
     eq(await val("select statut from ai_agent_tasks where id = $1", [task]), "bloquee", "statut bloqué enregistré");
     const progression = String(await val("select progression from ai_agent_tasks where id = $1", [task]));
-    assert(progression.includes("FIRECRAWL_API_KEY"), "cause exacte affichée dans la progression");
+    assert(progression.includes("recherche_web"), "cause exacte affichée dans la progression");
     eq(Number(await val("select count(*) from ai_actions where action = 'llm_turn'")), 0, "aucun appel Claude facturable");
     eq(Number(await val("select count(*) from ai_actions where action = 'dependency_preflight' and ok = false")), 1, "diagnostic bloquant journalisé");
     eq(Number(await val("select incidents_consecutifs from ai_agents where code = 'hunter_preflight'")), 0, "aucune pénalité pour l'agent");
     eq(Number(await val("select count(*) from ai_incidents where type = 'dependance_manquante'")), 1, "incident de dépendance enregistré");
 
-    const missingTool = diagnoseAgentDependencies(
-      { outils: ["recherche_web", "create_prospect"] },
-      () => "test-firecrawl-key",
-    );
-    eq(missingTool.ready, false, "un chasseur sans outil Firecrawl n'est pas prêt");
-    assert(missingTool.blockers.some((x) => x.includes("firecrawl_scrape")), "outil manquant clairement identifié");
+    const native = diagnoseAgentDependencies({ outils: ["recherche_web", "create_prospect"] }, () => "");
+    eq(native.ready, true, "web_fetch natif suffit sans Firecrawl");
+    eq(native.checks.find((x) => x.dependency === "FIRECRAWL_API_KEY")?.status, "not_required", "Firecrawl non requis si lecture native disponible");
 
-    const configured = diagnoseAgentDependencies(
-      { outils: ["recherche_web", "firecrawl_scrape", "create_prospect"] },
-      () => "test-firecrawl-key",
-    );
-    eq(configured.ready, true, "précontrôle prêt si outils et secret présents");
-    eq(configured.checks.find((x) => x.dependency === "FIRECRAWL_API_KEY")?.status,
-      "configured_unverified", "la présence du secret n'est pas confondue avec une clé validée");
+    const firecrawlOnly = diagnoseAgentDependencies({ outils: ["firecrawl_scrape", "create_prospect"] }, () => "");
+    eq(firecrawlOnly.ready, false, "Firecrawl seul exige une clé");
+    assert(firecrawlOnly.blockers.some((x) => x.includes("FIRECRAWL_API_KEY")), "clé Firecrawl demandée seulement en repli");
   } finally {
     if (previous) Deno.env.set("FIRECRAWL_API_KEY", previous);
     else Deno.env.delete("FIRECRAWL_API_KEY");

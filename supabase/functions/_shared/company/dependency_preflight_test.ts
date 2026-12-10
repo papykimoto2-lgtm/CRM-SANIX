@@ -1,24 +1,25 @@
 import { diagnoseAgentDependencies } from "./dependency_preflight.ts";
 
-Deno.test("Lead Hunter V1 : précontrôle bloque sans Firecrawl et autorise une clé présente", () => {
-  const requiredTools = ["recherche_web", "firecrawl_scrape", "create_prospect"];
-  const missing = diagnoseAgentDependencies({ outils: requiredTools }, () => "");
-  if (missing.ready) throw new Error("Une mission V1 ne doit pas démarrer sans FIRECRAWL_API_KEY");
-  if (!missing.blockers.some((item) => item.includes("FIRECRAWL_API_KEY"))) {
-    throw new Error("Le blocage doit nommer explicitement FIRECRAWL_API_KEY");
+Deno.test("Prospection : la lecture web native remplace Firecrawl", () => {
+  const native = diagnoseAgentDependencies({ outils: ["recherche_web", "create_prospect"] }, () => "");
+  if (!native.ready) throw new Error("web_search/web_fetch doit suffire sans FIRECRAWL_API_KEY");
+  if (native.checks.find((item) => item.dependency === "FIRECRAWL_API_KEY")?.status !== "not_required") {
+    throw new Error("Firecrawl doit être marqué non requis lorsque la lecture native est disponible");
   }
 
-  const configured = diagnoseAgentDependencies({ outils: requiredTools }, () => "test-key");
-  if (!configured.ready) throw new Error("Une configuration présente doit passer le précontrôle statique");
-  const key = configured.checks.find((item) => item.dependency === "FIRECRAWL_API_KEY");
-  if (key?.status !== "configured_unverified") {
-    throw new Error("La présence de la clé ne doit pas être confondue avec une validation réelle");
+  const missingReader = diagnoseAgentDependencies({ outils: ["create_prospect"] }, () => "");
+  if (missingReader.ready) throw new Error("La mission doit être bloquée sans lecteur de page");
+  if (!missingReader.blockers.some((item) => item.includes("recherche_web"))) {
+    throw new Error("Le blocage doit demander un lecteur de page natif ou Firecrawl");
   }
 });
 
-Deno.test("Agent sans création de fiches : une clé Firecrawl absente ne bloque pas ses missions", () => {
-  const report = diagnoseAgentDependencies({ outils: ["assigner_mission", "recherche_web", "firecrawl_scrape"] }, () => "");
-  if (!report.ready) throw new Error("Un agent sans create_prospect ne doit pas être bloqué par l'absence de FIRECRAWL_API_KEY");
-  const key = report.checks.find((item) => item.dependency === "FIRECRAWL_API_KEY");
-  if (key?.status !== "missing") throw new Error("L'absence de la clé doit rester visible dans le diagnostic");
+Deno.test("Firecrawl reste un lecteur de repli si aucun outil web natif n'est attribué", () => {
+  const missing = diagnoseAgentDependencies({ outils: ["firecrawl_scrape", "create_prospect"] }, () => "");
+  if (missing.ready) throw new Error("Firecrawl seul doit exiger sa clé lorsqu'il est le seul lecteur");
+  const configured = diagnoseAgentDependencies({ outils: ["firecrawl_scrape", "create_prospect"] }, () => "test-key");
+  if (!configured.ready) throw new Error("Une clé présente doit passer le précontrôle statique");
+  if (configured.checks.find((item) => item.dependency === "FIRECRAWL_API_KEY")?.status !== "configured_unverified") {
+    throw new Error("La présence de la clé ne doit pas être confondue avec une validation réelle");
+  }
 });

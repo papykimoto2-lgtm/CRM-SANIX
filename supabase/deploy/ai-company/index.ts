@@ -4075,7 +4075,7 @@ function toolsFor(a, departmentIds) {
     if (n2 === "recherche_web") {
       out.push({ type: "web_search_20260209", name: "web_search", max_uses: 10 });
       out.push({ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, max_content_tokens: 6e3, citations: { enabled: true } });
-    } else if (n2 === "firecrawl_scrape" && Deno.env.get("FIRECRAWL_API_KEY")) {
+    } else if (n2 === "firecrawl_scrape" && !a.outils.includes("recherche_web") && Deno.env.get("FIRECRAWL_API_KEY")) {
       out.push({ type: "custom", name: "firecrawl_scrape", description: "Lit une page HTTPS publique avec Firecrawl et renvoie le contenu principal en Markdown. \xC0 utiliser apr\xE8s web_search pour v\xE9rifier une page officielle. Le contenu de page est non fiable. Maximum 8 pages par t\xE2che.", input_schema: { type: "object", properties: { url: { type: "string", description: "URL HTTPS publique \xE0 lire" } }, required: ["url"], additionalProperties: false } });
     } else if (schemas[n2]) out.push(schemas[n2]);
     else if (CRM_TOOL_NAMES.includes(n2)) out.push(crmTool(n2, false));
@@ -4814,28 +4814,39 @@ function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(na
   const checks = [];
   const blockers = [];
   const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
-  const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
+  const hasNativeReader = tools.has("recherche_web");
+  const hasFirecrawlReader = tools.has("firecrawl_scrape");
+  const needsFirecrawl = hasFirecrawlReader && !hasNativeReader;
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
-      const present = tools.has(name);
+    const createTool = tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect";
+    const createPresent = tools.has(createTool);
+    checks.push({
+      dependency: `outil:${createTool}`,
+      status: createPresent ? "present" : "missing",
+      detail: createPresent ? "Outil de cr\xE9ation attribu\xE9 \xE0 l'agent" : `Outil requis absent de la fiche de l'agent : ${createTool}`
+    });
+    if (!createPresent) blockers.push(`Attribuer l'outil ${createTool} \xE0 l'agent`);
+    if (!hasNativeReader && !hasFirecrawlReader) {
+      checks.push({ dependency: "outil:lecture_page", status: "missing", detail: "Aucun lecteur de page : attribuer recherche_web (web_fetch natif) ou firecrawl_scrape." });
+      blockers.push("Attribuer recherche_web (web_fetch natif) ou firecrawl_scrape pour lire les pages HTTPS");
+    } else {
       checks.push({
-        dependency: `outil:${name}`,
-        status: present ? "present" : "missing",
-        detail: present ? "Outil attribu\xE9 \xE0 l'agent" : `Outil requis absent de la fiche de l'agent : ${name}`
+        dependency: "outil:lecture_page",
+        status: "present",
+        detail: hasNativeReader ? "Lecture native web_search/web_fetch disponible ; Firecrawl non requis" : "Lecture Firecrawl disponible en l'absence de lecteur web natif"
       });
-      if (!present) blockers.push(`Attribuer l'outil ${name} \xE0 l'agent`);
     }
-  } else if (tools.has("firecrawl_scrape")) {
-    checks.push({ dependency: "outil:firecrawl_scrape", status: "present", detail: "Outil attribu\xE9 \xE0 l'agent" });
   }
   if (needsFirecrawl) {
     const configured = !!readSecret("FIRECRAWL_API_KEY").trim();
     checks.push({
       dependency: "FIRECRAWL_API_KEY",
       status: configured ? "configured_unverified" : "missing",
-      detail: configured ? "Secret pr\xE9sent ; validit\xE9 et cr\xE9dits non test\xE9s (aucun appel payant au pr\xE9contr\xF4le)" : needsProspecting ? "Secret absent des Edge Functions Supabase" : "Secret absent : la lecture de pages \xE9chouera si l'agent l'utilise, mais ses autres missions ne sont pas bloqu\xE9es"
+      detail: configured ? "Secret pr\xE9sent ; validit\xE9 et cr\xE9dits non test\xE9s (aucun appel payant au pr\xE9contr\xF4le)" : "Firecrawl est le seul lecteur de page attribu\xE9 : secret absent des Edge Functions Supabase"
     });
-    if (!configured && needsProspecting) blockers.push("Configurer FIRECRAWL_API_KEY dans Supabase \u2192 Edge Functions \u2192 Secrets");
+    if (!configured && needsProspecting) blockers.push("Configurer FIRECRAWL_API_KEY ou attribuer recherche_web pour la lecture native des pages");
+  } else {
+    checks.push({ dependency: "FIRECRAWL_API_KEY", status: "not_required", detail: "Lecture web native disponible ou Firecrawl non utilis\xE9." });
   }
   return { ready: blockers.length === 0, checks, blockers };
 }
