@@ -1948,13 +1948,6 @@ function encodeWord(s) {
   if (cur) parts.push(cur);
   return parts.map((p) => "=?UTF-8?B?" + std64(new TextEncoder().encode(p)) + "?=").join("\r\n ");
 }
-function buildMime(o) {
-  for (const v of [o.from, o.fromName ?? "", o.to, o.subject]) if (!headerSafe(v)) throw new GmailError(400, "Caract\xE8re interdit dans l'en-t\xEAte");
-  if (!validEmail(o.to)) throw new GmailError(400, "Adresse du destinataire invalide");
-  const name = o.fromName ? `"${encodeWord(o.fromName.replace(/["\\]/g, ""))}" <${o.from}>` : o.from;
-  const body = std64(new TextEncoder().encode(o.text.replace(/\r?\n/g, "\r\n"))).replace(/(.{76})/g, "$1\r\n");
-  return [`From: ${name}`, `To: ${o.to}`, `Subject: ${encodeWord(o.subject)}`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", body].join("\r\n");
-}
 var wrap76 = (b642) => b642.replace(/(.{76})/g, "$1\r\n");
 var safeFile = (n2) => String(n2 ?? "").split(/[\\/]/).pop().replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(0, 80) || "piece-jointe";
 function buildMimeHtml(o) {
@@ -2023,7 +2016,10 @@ async function sendMail(d, op, i) {
   if (await d.store.recentBounce(to, new Date(now.getTime() - JOURS_ADRESSE_MORTE * 864e5).toISOString())) throw new GmailError(409, "Cette adresse a d\xE9j\xE0 renvoy\xE9 une erreur de distribution (adresse inexistante ou bo\xEEte pleine) : corrigez-la avant de r\xE9\xE9crire");
   const { token, email } = await accessToken(d);
   const fromName = String(i.from_name ?? "").replace(/[\r\n"\\]/g, " ").trim().slice(0, 80) || void 0;
-  const raw = b64url(buildMime({ from: email, fromName, to, subject, text: body }));
+  const imageUrl = String(i.image_url ?? "").trim();
+  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new GmailError(400, "URL de photo invalide");
+  const htmlBody = '<div style="font-family:Arial,sans-serif;white-space:pre-wrap">' + body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") + (imageUrl ? '<br><br><img src="' + imageUrl.replace(/&/g, "&amp;").replace(/\\/g, "&#92;").replace(/\\\"/g, "&quot;") + '" alt="Photo" style="max-width:600px;width:100%;height:auto">' : "") + "</div>";
+  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody }));
   const base = {
     client_rid: i.client_rid ?? null,
     to_email: to,

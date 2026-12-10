@@ -357,7 +357,10 @@ async function sendTemplate(d, op, i) {
   await garde(d, to, i.allowRepeat ? void 0 : { template });
   const bouton = i.buttonCode === void 0 ? null : String(i.buttonCode);
   if (bouton !== null && !/^[A-Za-z0-9]{1,15}$/.test(bouton)) throw new WaError(400, "Code du bouton invalide (15 caract\xE8res alphanum\xE9riques maximum)");
+  const imageUrl = String(i.imageUrl ?? "").trim();
+  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new WaError(400, "URL de photo invalide");
   const components = [
+    ...imageUrl ? [{ type: "header", parameters: [{ type: "image", image: { link: imageUrl } }] }] : [],
     ...params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : [],
     ...bouton !== null ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: bouton }] }] : []
   ];
