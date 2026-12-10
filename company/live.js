@@ -91,7 +91,8 @@ async function pull() {
   D.nToday = nT?.count ?? D.nToday; D.nTotal = nA?.count ?? D.nTotal; D.recent = rc?.data ?? D.recent; D.todayRows = td?.data ?? D.todayRows;
   D.approvals = ap?.count ?? D.approvals; D.budget = bu?.data ?? D.budget; D.gov = gv?.data ?? D.gov;
   D.salesRows = sales?.data ?? D.salesRows; D.offerRows = offers?.data ?? D.offerRows; D.costCenter = costs?.data ?? D.costCenter;
-  D.whatsapp = { status: waStatus?.data ?? null, outgoing: waOut?.data ?? null, outgoingCount: waOut?.count ?? null, incoming: waIn?.data ?? null, incomingCount: waIn?.count ?? null, optoutCount: waOpt?.count ?? null };
+  const waConnection = D.whatsapp?.connection ?? null, waVerifying = D.whatsapp?.verifying ?? false;
+  D.whatsapp = { status: waStatus?.data ?? null, outgoing: waOut?.data ?? null, outgoingCount: waOut?.count ?? null, incoming: waIn?.data ?? null, incomingCount: waIn?.count ?? null, optoutCount: waOpt?.count ?? null, connection: waConnection, verifying: waVerifying };
   if (orders?.data) D.orderRows = orders.data;
   if (tasks90?.data) D.tasks90 = tasks90.data;
   if (costs90?.data) D.costCenter90 = costs90.data;
@@ -838,12 +839,17 @@ function renderWhatsApp() {
   const configured = st.configure === true, webhookSecrets = st.webhook === true;
   const missing = Array.isArray(st.manquants) ? st.manquants : [];
   const masked = (phone) => { const p = String(phone || "").replace(/\D/g, ""); return p.length > 4 ? "•••• " + p.slice(-4) : "numéro masqué"; };
-  const statusText = configured ? "API configurée" : "Configuration incomplète";
-  const statusClass = configured ? "wa-ok" : "wa-warn";
+  const connection = w.connection || null;
+  const statusText = !configured ? "Configuration incomplète" : connection?.valid ? "API authentifiée" : connection ? "Authentification refusée" : "API configurée · jeton non vérifié";
+  const statusClass = configured && connection?.valid ? "wa-ok" : "wa-warn";
+  const authText = !connection ? "Authentification Meta non vérifiée." : connection.valid
+    ? `Jeton valide · ${esc(connection.display_phone_number || "numéro confirmé")}${connection.verified_name ? " · " + esc(connection.verified_name) : ""}${connection.quality_rating ? " · qualité " + esc(connection.quality_rating) : ""}`
+    : `Échec Meta${connection.http_status ? " (HTTP " + connection.http_status + ")" : ""}${connection.error_code ? " · code " + connection.error_code : ""} : ${esc(connection.error_message || "Authentification refusée")}`;
   const recent = inbound.slice(0, 3);
   el.innerHTML = `<div class="panel-head"><h2>WhatsApp Business</h2><span class="panel-source">Meta Cloud API</span></div>
     <div class="wa-status ${statusClass}"><i></i><b>${statusText}</b><span>${webhookSecrets ? "Secrets webhook présents" : "Secrets webhook manquants"}</span></div>
     ${!configured ? `<p class="panel-note">À configurer côté Supabase : ${esc(missing.join(", ") || "secrets d'API non vérifiés")}.</p>` : ""}
+    <div class="wa-verify"><span>${authText}</span><button type="button" id="wa-verify" class="wa-verify-btn" ${!configured || w.verifying ? "disabled" : ""}>${w.verifying ? "Vérification…" : connection?.valid ? "Vérifier à nouveau" : "Vérifier l’authentification Meta"}</button></div>
     <div class="wa-grid">
       <div><b>${w.outgoingCount === null ? "—" : Number(w.outgoingCount).toLocaleString("fr-FR")}</b><small>Messages sortants · 7 j</small></div>
       <div><b>${w.incomingCount === null ? "—" : Number(w.incomingCount).toLocaleString("fr-FR")}</b><small>Réponses reçues · 7 j</small></div>
@@ -854,7 +860,21 @@ function renderWhatsApp() {
     <div class="wa-recent"><small>Dernières réponses reçues</small>
       ${recent.length ? recent.map(m => `<div><span>${esc(masked(m.from_phone))} · ${ago(m.received_at)}</span><b>${esc(clip(m.body || "[" + (m.kind || "message") + "]", 54))}</b></div>`).join("") : '<p class="panel-muted">Aucune réponse enregistrée sur les 7 derniers jours.</p>'}
     </div>
-    <p class="panel-note">Vue de supervision en lecture seule. Le statut « secrets webhook présents » ne prouve pas à lui seul que l'abonnement Meta au webhook est actif. Les volumes sortants couvrent les 7 derniers jours ; les statuts sont calculés sur les 100 derniers messages.</p>`;
+    <p class="panel-note">Vérification d’authentification en lecture seule : aucun message n’est envoyé. Vue de supervision en lecture seule. Le statut « secrets webhook présents » ne prouve pas à lui seul que l'abonnement Meta au webhook est actif. Les volumes sortants couvrent les 7 derniers jours ; les statuts sont calculés sur les 100 derniers messages.</p>`;
+  const verifyBtn = el.querySelector("#wa-verify");
+  verifyBtn?.addEventListener("click", async () => {
+    D.whatsapp.verifying = true;
+    renderWhatsApp();
+    try {
+      const { data, error } = await sb.functions.invoke("crm-whatsapp", { body: { action: "verify_connection" } });
+      D.whatsapp.connection = error ? { valid: false, configured: true, error_message: error.message || "Échec de la vérification." } : (data?.connection ?? null);
+    } catch (error) {
+      D.whatsapp.connection = { valid: false, configured: true, error_message: String(error?.message || error) };
+    } finally {
+      D.whatsapp.verifying = false;
+      renderWhatsApp();
+    }
+  });
 }
 function renderAlerts() {
   const now = Date.now(), day = 24 * 3600e3;

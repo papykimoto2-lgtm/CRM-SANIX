@@ -66,6 +66,72 @@ export const estStop = (t: string) => STOP.test(sansAccent(t).replace(/^[\s"'«�
 export const graph = (d: Deps) => "https://graph.facebook.com/" + (d.env("WHATSAPP_GRAPH_VERSION") || VERSION_GRAPH);
 
 /** Ce qu'il manque côté serveur pour envoyer. */
+export type WhatsAppConnectionCheck = {
+  configured: boolean;
+  valid: boolean;
+  http_status?: number;
+  phone_number_id?: string;
+  display_phone_number?: string;
+  verified_name?: string;
+  quality_rating?: string;
+  error_code?: number | null;
+  error_subcode?: number | null;
+  error_message?: string;
+  missing?: string[];
+};
+
+/** Vérifie l'authentification Meta par une requête GET en lecture seule. Aucun message n'est envoyé. */
+export async function verifierConnexion(
+  env: (name: string) => string = (name) => Deno.env.get(name) ?? "",
+  fetcher: typeof fetch = fetch,
+): Promise<WhatsAppConnectionCheck> {
+  const token = env("WHATSAPP_TOKEN").trim();
+  const phoneId = env("WHATSAPP_PHONE_NUMBER_ID").trim();
+  const missing = ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"].filter((name) => !env(name).trim());
+  if (missing.length) {
+    return { configured: false, valid: false, missing, error_message: "Secrets WhatsApp absents : " + missing.join(", ") };
+  }
+  const version = env("WHATSAPP_GRAPH_VERSION") || VERSION_GRAPH;
+  const url = "https://graph.facebook.com/" + version + "/" + encodeURIComponent(phoneId)
+    + "?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status";
+  try {
+    const response = await fetcher(url, {
+      method: "GET",
+      headers: { "Authorization": "Bearer " + token, "Accept": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const raw = await response.text().catch(() => "");
+    let body: Record<string, unknown> = {};
+    try { body = JSON.parse(raw) as Record<string, unknown>; } catch { /* réponse non JSON */ }
+    const error = body.error && typeof body.error === "object" ? body.error as Record<string, unknown> : {};
+    if (!response.ok || error.message) {
+      return {
+        configured: true,
+        valid: false,
+        http_status: response.status,
+        error_code: typeof error.code === "number" ? error.code : null,
+        error_subcode: typeof error.error_subcode === "number" ? error.error_subcode : null,
+        error_message: String(error.message || raw.slice(0, 300) || "Meta a refusé l'authentification.").slice(0, 300),
+      };
+    }
+    const returnedId = String(body.id ?? "");
+    if (returnedId !== phoneId) {
+      return { configured: true, valid: false, http_status: response.status, error_message: "Meta n'a pas confirmé l'identifiant du numéro configuré." };
+    }
+    return {
+      configured: true,
+      valid: true,
+      http_status: response.status,
+      phone_number_id: returnedId,
+      display_phone_number: typeof body.display_phone_number === "string" ? body.display_phone_number : undefined,
+      verified_name: typeof body.verified_name === "string" ? body.verified_name : undefined,
+      quality_rating: typeof body.quality_rating === "string" ? body.quality_rating : undefined,
+    };
+  } catch (error) {
+    return { configured: true, valid: false, error_message: ("Connexion Meta impossible : " + String(error instanceof Error ? error.message : error)).slice(0, 300) };
+  }
+}
+
 export function etat(d: Deps): { configure: boolean; manquants: string[]; webhook: boolean } {
   const manquants = ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"].filter((n) => !d.env(n));
   return { configure: manquants.length === 0, manquants, webhook: !!(d.env("WHATSAPP_VERIFY_TOKEN") && d.env("WHATSAPP_APP_SECRET")) };

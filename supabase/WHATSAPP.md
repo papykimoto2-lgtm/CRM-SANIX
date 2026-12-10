@@ -101,3 +101,15 @@ Messagerie → WhatsApp → ⚡ Envoi direct → un seul destinataire : **votre 
 | « Invalid OAuth access token » | jeton expiré ou mal copié : en générer un nouveau (étape 2) |
 | « Le destinataire n'est pas sur WhatsApp » (dans la fiche) | numéro sans WhatsApp : appelez-le |
 | Pas de « remis / lu » ni de réponses | webhook non branché (étape 4) ou `WHATSAPP_APP_SECRET` erroné |
+
+
+## Vérifier le jeton avant tout envoi
+
+Dans le panneau WhatsApp Business du CRM, utiliser **Vérifier l’authentification Meta**. Cette opération effectue uniquement une requête GET sur le numéro WhatsApp Business configuré ; elle n’envoie aucun message.
+
+- Un statut HTTP 200 avec le numéro et le nom vérifiés confirme que le jeton et le Phone Number ID sont acceptés.
+- Un HTTP 401 / code Meta 190 indique généralement un jeton invalide ou expiré. Générer un jeton permanent depuis un utilisateur système Meta Business et remplacer le secret `WHATSAPP_TOKEN` dans Supabase > Edge Functions > Secrets.
+- Un code Meta 10 ou 200 indique généralement une permission manquante ; vérifier les autorisations `whatsapp_business_management` et `whatsapp_business_messaging`.
+- Un identifiant de numéro refusé nécessite de vérifier `WHATSAPP_PHONE_NUMBER_ID`.
+
+Ne jamais coller le jeton dans une conversation ou un ticket. Ne pas relancer les messages en échec avant qu’une vérification GET réussisse et que les messages aient été revus individuellement.
