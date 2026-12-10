@@ -259,7 +259,8 @@ export function parseReply(text: string, knownAgentIds: Set<string>, knownCrm: S
     } else if (t === "memorise") {
       const texte = clipS(x.texte, 300), cat = String(x.interaction ?? "").trim();
       if (texte.length >= 8 && actions.filter((y) => y.type === "memorise").length < 2) actions.push({ type: "memorise", texte, categorie: cat === "preference" || cat === "decision" ? cat : "fait" });
-    } else if (t === "propose_instruction") { const texte = clipS(x.texte, 1500); if (texte.length >= 3) actions.push({ type: "propose_instruction", texte }); }
+    } else if (t === "transmettre_dg") { const texte = clipS(x.texte, 1500); if (texte.length >= 3) actions.push({ type: "transmettre_dg", texte }); }
+    else if (t === "propose_instruction") { const texte = clipS(x.texte, 1500); if (texte.length >= 3) actions.push({ type: "propose_instruction", texte }); }
     else if (t === "propose_report") { const id = String(x.agent_id ?? ""); if (knownAgentIds.has(id)) actions.push({ type: "propose_report", agent_id: id, jours: Math.min(30, Math.max(1, Math.trunc(Number(x.jours)) || 7)) }); }
     else if (t === "propose_report_now") { const r = String(x.rapport ?? ""); if (r === "quotidien" || r === "hebdomadaire" || r === "mensuel") actions.push({ type: "propose_report_now", rapport: r }); }
     else if (t === "crm_update" || t === "crm_log" || t === "crm_delete") {
