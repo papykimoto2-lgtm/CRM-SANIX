@@ -8909,9 +8909,68 @@ function msgPret(sel){
   return {ok:true};
 }
 
+/** Déduit l'étape commerciale depuis les interactions CRM et les échanges réellement enregistrés. */
+function msgEtapeHistorique(c){
+  if(!c) return '';
+  const interactions=(c.interactions||[]).slice().sort((a,b)=>new Date(a.date||0)-new Date(b.date||0));
+  const last=interactions[interactions.length-1]||null;
+  const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const lastText=last?norm(last.type+' '+last.note):'';
+  const isLost=/perdu|abandon|non interesse/.test(lastText);
+  const isWon=c.statut==='client'||/converti|client gagne|vente conclue/.test(lastText);
+  if(isLost) return 'lost';
+  if(isWon) return 'won';
+
+  const wa=typeof waFil==='function'?waFil(c):[];
+  const mails=typeof gmailMailsDe==='function'?gmailMailsDe(c):[];
+  const mailIds=new Set(mails.map(m=>m.id));
+  const replies=(_gmail.reponses||[]).filter(x=>mailIds.has(x.mail_id));
+  const inbound=wa.some(x=>x.s==='in')||replies.length>0||mails.some(m=>m.status==='repondu');
+  const lastInbound=Math.max(
+    ...wa.filter(x=>x.s==='in').map(x=>new Date(x.t||0).getTime()),
+    ...replies.map(x=>new Date(x.received_at||0).getTime()),
+    ...mails.filter(m=>m.status==='repondu').map(m=>new Date(m.replied_at||0).getTime()),
+    0
+  );
+  const lastOutbound=Math.max(
+    ...wa.filter(x=>x.s==='out'&&x.m&&x.m.status!=='echec').map(x=>new Date(x.t||0).getTime()),
+    ...mails.filter(m=>m.status!=='echec').map(m=>new Date(m.sent_at||0).getTime()),
+    ...interactions.filter(x=>/message|email|whatsapp|relance|campagne/.test(norm(x.type))).map(x=>new Date(x.date||0).getTime()),
+    0
+  );
+  const etapeMax=typeof aiGetEtape==='function'?aiGetEtape(c):0;
+  const types=interactions.map(x=>norm(x.type+' '+x.note));
+  const lastActivity=Math.max(lastOutbound,lastInbound,...interactions.map(x=>new Date(x.date||0).getTime()),0);
+  if(lastOutbound && Date.now()-lastActivity>30*864e5) return 'reactivation';
+  const hasProposal=etapeMax>=3||types.some(x=>/proposition envoyee|devis transmis|offre commerciale/.test(x));
+  const proposalAt=Math.max(...interactions.filter((x,i)=>/proposition envoyee|devis transmis|offre commerciale/.test(types[i])||(Number(x.etape)||0)>=3).map(x=>new Date(x.date||0).getTime()),0);
+  const hasNegotiation=etapeMax>=4||types.some(x=>/negociation|objection|contre.proposition/.test(x))||(hasProposal&&lastInbound>proposalAt);
+  const hasDemo=etapeMax>=2||types.some(x=>/demo realisee|demonstration realisee|demo effectuee/.test(x));
+  const hasDemoInvite=types.some(x=>/invitation.*demo|demo.*planifiee|rendez.vous demo/.test(x));
+  if(hasNegotiation) return 'negotiation';
+  if(hasProposal) return 'decision';
+  if(hasDemo) return 'post_demo';
+  if(hasDemoInvite) return 'demo';
+  if(inbound) return 'interest';
+  return 'qualification';
+}
+/** N'applique une étape automatique que si tous les destinataires cochés sont au même stade. */
+function msgEtapeDominante(selection){
+  const stages=(selection||[]).map(r=>msgEtapeHistorique(r.c)).filter(Boolean);
+  if(!stages.length) return '';
+  return stages.every(x=>x===stages[0])?stages[0]:'';
+}
 function msgRender(){
   const v=document.getElementById('view-messagerie'); if(!v) return;
   const SM=SanixMessagerie, email=_msg.canal==='email', res=_msg.cible=msgCiblage(), sel=msgSelection(res);
+  const stageAuto=msgEtapeDominante(sel), stageEl=document.getElementById('msg-tpl-stage');
+  if(stageEl && stageEl.value!==stageAuto){
+    stageEl.value=stageAuto;
+    _msg.tplId=''; _msg.tplTexte='';
+    msgRenderModeles();
+    const autoTpl=stageAuto?msgModeles().find(t=>t.stage===stageAuto&&t.canal===_msg.canal):null;
+    if(autoTpl) msgChoisirModele(autoTpl.id);
+  }
   { const k=msgSegDominant(); if(k!==_msg.segReco){ _msg.segReco=k; msgRenderModeles(); } }   // modèles recommandés pour ces destinataires
   document.getElementById('msg-objet-wrap').style.display=email?'':'none';
   document.getElementById('msg-cible-count').textContent=sel.length;
