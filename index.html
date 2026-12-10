@@ -9196,10 +9196,20 @@ for (const seg of Object.keys(FIRST_CONTACT_DEFAULT)) {
     }
   }
 }
-function msgStageIllustration(stageId){
-  const s=MSG_STAGE_DEFS.find(x=>x.id===stageId)||{icon:'💬',color:'#64748b',label:'Message'};
-  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="'+s.color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+s.color+'" stop-opacity=".06"/></linearGradient></defs><rect x="1" y="1" width="94" height="62" rx="12" fill="url(#g)" stroke="'+s.color+'" stroke-opacity=".35"/><circle cx="48" cy="32" r="21" fill="'+s.color+'" fill-opacity=".12"/><text x="48" y="42" font-size="27" text-anchor="middle">'+s.icon+'</text></svg>';
-  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+const MSG_STAGE_PHOTOS = {
+  qualification:'https://images.unsplash.com/photo-1758876020967-e5a80e49463a?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  interest:'https://images.unsplash.com/photo-1759310610480-48649b55fbdf?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  demo:'https://images.unsplash.com/photo-1758873268998-2f77c2d38862?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  post_demo:'https://images.unsplash.com/photo-1769740333462-9a63bfa914bc?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  proposal:'https://images.unsplash.com/photo-1775163024488-e88e4a71179f?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  negotiation:'https://images.unsplash.com/photo-1758519288905-38b7b00c1023?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  decision:'https://images.unsplash.com/photo-1611095567319-2f4c389168a9?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  won:'https://images.unsplash.com/photo-1758519288905-38b7b00c1023?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  lost:'https://images.unsplash.com/photo-1758876020967-e5a80e49463a?auto=format&fit=crop&fm=jpg&q=78&w=960',
+  reactivation:'https://images.unsplash.com/photo-1758876020967-e5a80e49463a?auto=format&fit=crop&fm=jpg&q=78&w=960'
+};
+function msgStagePhoto(stageId){
+  return MSG_STAGE_PHOTOS[stageId] || MSG_STAGE_PHOTOS.qualification;
 }
 
 function msgModeles(){
@@ -9219,7 +9229,7 @@ function msgRenderModeles(){
   const el=document.getElementById('msg-templates'); if(!el) return;
   const l=msgModeles();
   el.innerHTML=l.length ? l.map(t=>'<div class="msg-template'+(_msg.tplId===t.id?' selected':'')+'" onclick="msgChoisirModele(\''+t.id+'\')">'
-    +(t.stage&&t.stage!=='general'?'<div style="display:flex;gap:10px;align-items:center;margin-bottom:7px"><img alt="Illustration '+_msgEsc(t.titre)+'" src="'+msgStageIllustration(t.stage)+'" width="76" height="50" style="border-radius:9px;object-fit:cover"><div style="font-size:11px;color:var(--muted)">'+_msgEsc((MSG_STAGE_DEFS.find(s=>s.id===t.stage)||{}).label||'Étape de prospection')+'</div></div>':'')
+    +(t.stage&&t.stage!=='general'?'<div style="display:flex;gap:10px;align-items:center;margin-bottom:7px"><img alt="Photo illustrative : '+_msgEsc(t.titre)+'" title="Photo réelle — Unsplash" loading="lazy" decoding="async" src="'+msgStagePhoto(t.stage)+'" width="108" height="70" style="border-radius:9px;object-fit:cover;flex:0 0 108px"><div style="font-size:11px;color:var(--muted)">'+_msgEsc((MSG_STAGE_DEFS.find(s=>s.id===t.stage)||{}).label||'Étape de prospection')+'</div></div>':'')
     +'<div class="flex items-center gap-2 justify-between"><div style="font-weight:600;font-size:12px">'+(t.reco?'<span class="badge badge-success" style="margin-right:6px">Recommandé</span>':'')+_msgEsc(t.titre)+'</div><span style="display:flex;gap:6px;align-items:center">'+(t.perso?'<span class="badge badge-muted">Mon modèle</span><button class="msg-suppr" title="Supprimer ce modèle" onclick="event.stopPropagation();msgSupprimerModele(\''+_msgEsc(t.rid)+'\')">🗑</button>':'')+'<span class="badge '+(t.canal==='wa'?'badge-success':'badge-primary')+'">'+(t.canal==='wa'?'WhatsApp':'Email')+'</span></span></div>'
     +'<div class="msg-sous" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+_msgEsc(SanixMessagerie.separerObjet(t.msg).corps.replace(/\s+/g,' ').slice(0,90))+'…</div></div>').join('')
     : '<div class="msg-vide">Aucun modèle pour ce canal et ce filtre.</div>';
