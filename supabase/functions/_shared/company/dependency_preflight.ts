@@ -24,20 +24,29 @@ export function diagnoseAgentDependencies(
   const checks: DependencyCheck[] = [];
   const blockers: string[] = [];
   const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
-  const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
+  const hasNativeReader = tools.has("recherche_web");
+  const hasFirecrawlReader = tools.has("firecrawl_scrape");
+  const needsFirecrawl = hasFirecrawlReader && !hasNativeReader;
 
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
-      const present = tools.has(name);
+    const createTool = tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect";
+    const createPresent = tools.has(createTool);
+    checks.push({
+      dependency: `outil:${createTool}`,
+      status: createPresent ? "present" : "missing",
+      detail: createPresent ? "Outil de création attribué à l'agent" : `Outil requis absent de la fiche de l'agent : ${createTool}`,
+    });
+    if (!createPresent) blockers.push(`Attribuer l'outil ${createTool} à l'agent`);
+    if (!hasNativeReader && !hasFirecrawlReader) {
+      checks.push({ dependency: "outil:lecture_page", status: "missing", detail: "Aucun lecteur de page : attribuer recherche_web (web_fetch natif) ou firecrawl_scrape." });
+      blockers.push("Attribuer recherche_web (web_fetch natif) ou firecrawl_scrape pour lire les pages HTTPS");
+    } else {
       checks.push({
-        dependency: `outil:${name}`,
-        status: present ? "present" : "missing",
-        detail: present ? "Outil attribué à l'agent" : `Outil requis absent de la fiche de l'agent : ${name}`,
+        dependency: "outil:lecture_page",
+        status: "present",
+        detail: hasNativeReader ? "Lecture native web_search/web_fetch disponible ; Firecrawl non requis" : "Lecture Firecrawl disponible en l'absence de lecteur web natif",
       });
-      if (!present) blockers.push(`Attribuer l'outil ${name} à l'agent`);
     }
-  } else if (tools.has("firecrawl_scrape")) {
-    checks.push({ dependency: "outil:firecrawl_scrape", status: "present", detail: "Outil attribué à l'agent" });
   }
 
   if (needsFirecrawl) {
@@ -47,13 +56,11 @@ export function diagnoseAgentDependencies(
       status: configured ? "configured_unverified" : "missing",
       detail: configured
         ? "Secret présent ; validité et crédits non testés (aucun appel payant au précontrôle)"
-        : needsProspecting
-          ? "Secret absent des Edge Functions Supabase"
-          : "Secret absent : la lecture de pages échouera si l'agent l'utilise, mais ses autres missions ne sont pas bloquées",
+        : "Firecrawl est le seul lecteur de page attribué : secret absent des Edge Functions Supabase",
     });
-    // Seule la création de fiches dépend de Firecrawl (source lue obligatoire) : un agent qui possède seulement
-    // firecrawl_scrape (directeur, marketing…) n'est pas bloqué pour une mission qui n'en a pas besoin.
-    if (!configured && needsProspecting) blockers.push("Configurer FIRECRAWL_API_KEY dans Supabase → Edge Functions → Secrets");
+    if (!configured && needsProspecting) blockers.push("Configurer FIRECRAWL_API_KEY ou attribuer recherche_web pour la lecture native des pages");
+  } else {
+    checks.push({ dependency: "FIRECRAWL_API_KEY", status: "not_required", detail: "Lecture web native disponible ou Firecrawl non utilisé." });
   }
 
   return { ready: blockers.length === 0, checks, blockers };
