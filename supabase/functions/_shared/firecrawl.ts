@@ -67,3 +67,113 @@ export async function firecrawlScrape(rawUrl: unknown): Promise<ScrapeOutput> {
     credits_estimes: 1,
   };
 }
+
+
+export type PublicPageOutput = {
+  source_url: string;
+  title: string;
+  description: string;
+  content_text: string;
+  content_type: string;
+  read_at: string;
+};
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, n) => { const v = Number(n); return v > 0 && v <= 0x10ffff ? String.fromCodePoint(v) : " "; })
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => { const v = Number.parseInt(n, 16); return v > 0 && v <= 0x10ffff ? String.fromCodePoint(v) : " "; });
+}
+
+async function readLimitedBody(response: Response, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) throw new Error("Page trop volumineuse : limite de lecture dépassée.");
+  if (!response.body) return (await response.text()).slice(0, maxBytes);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Page trop volumineuse : limite de lecture dépassée.");
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder("utf-8").decode(merged);
+}
+
+function extractPublicPageText(raw: string): { title: string; description: string; text: string } {
+  const title = decodeHtmlEntities((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw)?.[1] ?? "").replace(/<[^>]+>/g, " ").trim()).slice(0, 240);
+  const meta = /<meta[^>]+(?:name|property)=["'](?:description|og:description)["'][^>]+content=["']([^"']*)["'][^>]*>/i.exec(raw)
+    ?? /<meta[^>]+content=["']([^"']*)["'][^>]+(?:name|property)=["'](?:description|og:description)["'][^>]*>/i.exec(raw);
+  const description = decodeHtmlEntities((meta?.[1] ?? "").trim()).slice(0, 500);
+  const text = decodeHtmlEntities(raw
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|canvas|iframe|nav|footer|header|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)[^>]*>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[\t\r ]+/g, " ")
+    .replace(/\n\s+/g, "\n")
+  ).replace(/\n{3,}/g, "\n\n").trim().slice(0, 12000);
+  return { title, description, text };
+}
+
+/**
+ * Lecteur HTTPS direct et borné : aucun service tiers, redirections revalidées,
+ * uniquement HTML/texte, 500 Ko maximum, 12 s par requête, 3 redirections.
+ */
+export async function readPublicPage(rawUrl: unknown, fetcher: typeof fetch = fetch): Promise<PublicPageOutput> {
+  let url = validatePublicWebUrl(rawUrl);
+  let response: Response | null = null;
+  for (let hop = 0; hop <= 3; hop++) {
+    response = await fetcher(url.toString(), {
+      method: "GET",
+      redirect: "manual",
+      cache: "no-store",
+      headers: {
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9",
+        "User-Agent": "Mozilla/5.0 (compatible; SanixPublicPageReader/1.0)",
+      },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      if (hop === 3) throw new Error("Trop de redirections : lecture interrompue.");
+      const location = response.headers.get("location");
+      if (!location) throw new Error("Redirection sans destination : lecture interrompue.");
+      url = validatePublicWebUrl(new URL(location, url).toString());
+      continue;
+    }
+    break;
+  }
+  if (!response || !response.ok) throw new Error(`Page inaccessible (HTTP ${response?.status ?? "inconnu"}).`);
+  const contentType = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (!["text/html", "application/xhtml+xml", "text/plain"].includes(contentType)) {
+    throw new Error(`Type de contenu non lisible (${contentType || "inconnu"}).`);
+  }
+  const raw = await readLimitedBody(response, 500_000);
+  const parsed = extractPublicPageText(raw);
+  if (parsed.text.length < 60) throw new Error("Page lue, mais contenu textuel insuffisant pour vérifier une entreprise.");
+  return {
+    source_url: url.toString(),
+    title: parsed.title,
+    description: parsed.description,
+    content_text: parsed.text,
+    content_type: contentType,
+    read_at: new Date().toISOString(),
+  };
+}
