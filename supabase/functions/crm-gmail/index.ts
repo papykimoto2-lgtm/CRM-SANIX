@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
       need("GOOGLE_CLIENT_ID"); need("GOOGLE_CLIENT_SECRET"); need("GMAIL_TOKEN_KEY");
       const r = await sendMail(deps, op, {
         client_rid: typeof body.client_rid === "string" ? body.client_rid.slice(0, 80) : null, to: String(body.to ?? ""), subject: String(body.subject ?? ""),
-        body: String(body.body ?? ""), from_name: typeof body.from_name === "string" ? body.from_name : undefined, relance_jours: Number(body.relance_jours) || undefined,
+        body: String(body.body ?? ""), image_url: typeof body.image_url === "string" ? body.image_url : undefined, from_name: typeof body.from_name === "string" ? body.from_name : undefined, relance_jours: Number(body.relance_jours) || undefined,
       });
       return json(req, { ok: true, ...r });
     }
