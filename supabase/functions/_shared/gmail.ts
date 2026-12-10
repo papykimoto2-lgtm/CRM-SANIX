@@ -61,7 +61,7 @@ export type Store = {
   repliedWithoutText(sinceIso: string, checkedBeforeIso: string, limit: number): Promise<MailRow[]>;
 };
 export type Deps = {
-  fetch: (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
+  fetch: (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> }>;
   now: () => Date;
   env: (name: string) => string;
   store: Store;
@@ -336,11 +336,21 @@ export async function sendMail(d: Deps, op: { user_id: string | null; nom: strin
   const { token, email } = await accessToken(d);
   const fromName = String(i.from_name ?? "").replace(/[\r\n"\\]/g, " ").trim().slice(0, 80) || undefined;
   const imageUrl = String(i.image_url ?? "").trim();
-  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new GmailError(400, "URL de photo invalide");
+  let attachments: { filename: string; content: Uint8Array }[] = [];
+  if (imageUrl) {
+    let photo: URL;
+    try { photo = new URL(imageUrl); } catch { throw new GmailError(400, "URL de photo invalide"); }
+    if (photo.protocol !== "https:" || photo.hostname !== "images.unsplash.com" || imageUrl.length > 2048) throw new GmailError(400, "Source de photo non autorisée");
+    const ir = await d.fetch(photo.toString(), { method: "GET" });
+    if (!ir.ok) throw new GmailError(502, "Impossible de récupérer la photo du modèle");
+    const bytes = new Uint8Array(await ir.arrayBuffer());
+    if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new GmailError(413, "Photo du modèle trop volumineuse");
+    attachments = [{ filename: "photo-modele.jpg", content: bytes }];
+  }
   const htmlBody = "<div style=\"font-family:Arial,sans-serif;white-space:pre-wrap\">" +
     body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") +
     (imageUrl ? "<br><br><img src=\"" + imageUrl.replace(/&/g, "&amp;").replace(/\\/g, "&#92;").replace(/\\\"/g, "&quot;") + "\" alt=\"Photo\" style=\"max-width:600px;width:100%;height:auto\">" : "") + "</div>";
-  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody }));
+  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody, attachments }));
   const base: MailRow = { client_rid: i.client_rid ?? null, to_email: to, subject, body, sent_by: op.nom, sent_by_user: op.user_id, gmail_message_id: null, gmail_thread_id: null,
     status: "envoye", error: null, replied_at: null, reply_from: null, relance_apres_jours: jours, last_checked_at: null };
   const r = await d.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
