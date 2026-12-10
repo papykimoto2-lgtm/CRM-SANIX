@@ -4810,14 +4810,14 @@ async function openChildren(taskId) {
 
 // functions/_shared/company/dependency_preflight.ts
 function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(name) ?? "") {
-  const tools2 = new Set(agent.outils ?? []);
+  const tools = new Set(agent.outils ?? []);
   const checks = [];
   const blockers = [];
-  const needsProspecting = tools2.has("create_prospect") || tools2.has("create_lead_immo");
-  const needsFirecrawl = needsProspecting || tools2.has("firecrawl_scrape");
+  const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
+  const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", tools2.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
-      const present = tools2.has(name);
+    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
+      const present = tools.has(name);
       checks.push({
         dependency: `outil:${name}`,
         status: present ? "present" : "missing",
@@ -4825,7 +4825,7 @@ function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(na
       });
       if (!present) blockers.push(`Attribuer l'outil ${name} \xE0 l'agent`);
     }
-  } else if (tools2.has("firecrawl_scrape")) {
+  } else if (tools.has("firecrawl_scrape")) {
     checks.push({ dependency: "outil:firecrawl_scrape", status: "present", detail: "Outil attribu\xE9 \xE0 l'agent" });
   }
   if (needsFirecrawl) {
@@ -5055,7 +5055,7 @@ async function runTask(taskId, opts) {
     const system = await systemPrompt(agent);
     const brief = await buildBrief(ctx);
     for (const id of uuidsIn(...brief.seeds)) crm.scope.add(id);
-    const tools2 = toolsFor(agent, ctx.departments.map((d) => d.id));
+    const tools = toolsFor(agent, ctx.departments.map((d) => d.id));
     const preflight = diagnoseAgentDependencies(agent);
     await audit({
       agent: `agent:${agent.code}`,
@@ -5089,7 +5089,7 @@ ${note}`, 8e3)
           taskId: task.id,
           system,
           messages,
-          tools: tools2,
+          tools,
           effort: agent.effort,
           niveau: agent.niveau
         });
