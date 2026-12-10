@@ -24,3 +24,7 @@ verify_jwt = false
 
 [functions.demo-activation]
 verify_jwt = false
+
+# Webhook serveur-à-serveur signé HMAC depuis CI-LeGrenier.
+[functions.crm-legrenier]
+verify_jwt = false
