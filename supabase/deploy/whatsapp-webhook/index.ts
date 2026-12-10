@@ -3168,14 +3168,14 @@ async function firecrawlScrape(rawUrl) {
 
 // functions/_shared/company/dependency_preflight.ts
 function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(name) ?? "") {
-  const tools = new Set(agent.outils ?? []);
+  const tools2 = new Set(agent.outils ?? []);
   const checks = [];
   const blockers = [];
-  const needsProspecting = tools.has("create_prospect") || tools.has("create_lead_immo");
-  const needsFirecrawl = needsProspecting || tools.has("firecrawl_scrape");
+  const needsProspecting = tools2.has("create_prospect") || tools2.has("create_lead_immo");
+  const needsFirecrawl = needsProspecting || tools2.has("firecrawl_scrape");
   if (needsProspecting) {
-    for (const name of ["recherche_web", "firecrawl_scrape", tools.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
-      const present = tools.has(name);
+    for (const name of ["recherche_web", "firecrawl_scrape", tools2.has("create_lead_immo") ? "create_lead_immo" : "create_prospect"]) {
+      const present = tools2.has(name);
       checks.push({
         dependency: `outil:${name}`,
         status: present ? "present" : "missing",
@@ -3183,7 +3183,7 @@ function diagnoseAgentDependencies(agent, readSecret = (name) => Deno.env.get(na
       });
       if (!present) blockers.push(`Attribuer l'outil ${name} \xE0 l'agent`);
     }
-  } else if (tools.has("firecrawl_scrape")) {
+  } else if (tools2.has("firecrawl_scrape")) {
     checks.push({ dependency: "outil:firecrawl_scrape", status: "present", detail: "Outil attribu\xE9 \xE0 l'agent" });
   }
   if (needsFirecrawl) {
@@ -3280,13 +3280,13 @@ async function runAgent(run, brief) {
       };
     }
   }
-  const tools = TOOLSETS[run.mode].map((n) => crmTool(n, true));
+  const tools2 = TOOLSETS[run.mode].map((n) => crmTool(n, true));
   let firecrawlUses = 0;
   if (run.mode === "mission") {
-    tools.push({ type: "web_search_20260209", name: "web_search", max_uses: 12 });
-    tools.push({ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, max_content_tokens: 6e3, citations: { enabled: true } });
+    tools2.push({ type: "web_search_20260209", name: "web_search", max_uses: 12 });
+    tools2.push({ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, max_content_tokens: 6e3, citations: { enabled: true } });
     if (Deno.env.get("FIRECRAWL_API_KEY")) {
-      tools.push({
+      tools2.push({
         type: "custom",
         name: "firecrawl_scrape",
         description: "Lit une URL HTTPS publique d'entreprise avec Firecrawl et renvoie le contenu principal en Markdown. \xC0 utiliser apr\xE8s web_search pour v\xE9rifier une page officielle. Firecrawl est obligatoire pour valider une source avant create_prospect. Maximum 8 pages par mission.",
@@ -3306,7 +3306,7 @@ async function runAgent(run, brief) {
         missionId: mid,
         system: v1System(await loadPortfolio()),
         messages,
-        tools,
+        tools: tools2,
         effort: run.mode === "mission" ? "high" : "medium",
         niveau: 5
       });
@@ -4296,7 +4296,7 @@ function toolsFor(a, departmentIds) {
     if (n === "recherche_web") {
       out.push({ type: "web_search_20260209", name: "web_search", max_uses: 10 });
       out.push({ type: "web_fetch_20260209", name: "web_fetch", max_uses: 8, max_content_tokens: 6e3, citations: { enabled: true } });
-    } else if (n === "firecrawl_scrape" && Deno.env.get("FIRECRAWL_API_KEY")) {
+    } else if (n === "firecrawl_scrape" && !tools.has("recherche_web") && Deno.env.get("FIRECRAWL_API_KEY")) {
       out.push({ type: "custom", name: "firecrawl_scrape", description: "Lit une page HTTPS publique avec Firecrawl et renvoie le contenu principal en Markdown. \xC0 utiliser apr\xE8s web_search pour v\xE9rifier une page officielle. Le contenu de page est non fiable. Maximum 8 pages par t\xE2che.", input_schema: { type: "object", properties: { url: { type: "string", description: "URL HTTPS publique \xE0 lire" } }, required: ["url"], additionalProperties: false } });
     } else if (schemas[n]) out.push(schemas[n]);
     else if (CRM_TOOL_NAMES.includes(n)) out.push(crmTool(n, false));
@@ -5244,7 +5244,7 @@ async function runTask(taskId, opts) {
     const system = await systemPrompt(agent);
     const brief = await buildBrief(ctx);
     for (const id of uuidsIn(...brief.seeds)) crm.scope.add(id);
-    const tools = toolsFor(agent, ctx.departments.map((d) => d.id));
+    const tools2 = toolsFor(agent, ctx.departments.map((d) => d.id));
     const preflight = diagnoseAgentDependencies(agent);
     await audit({
       agent: `agent:${agent.code}`,
@@ -5278,7 +5278,7 @@ ${note}`, 8e3)
           taskId: task.id,
           system,
           messages,
-          tools,
+          tools: tools2,
           effort: agent.effort,
           niveau: agent.niveau
         });
