@@ -8940,8 +8940,11 @@ function msgEtapeHistorique(c){
   );
   const etapeMax=typeof aiGetEtape==='function'?aiGetEtape(c):0;
   const types=interactions.map(x=>norm(x.type+' '+x.note));
-  const hasNegotiation=etapeMax>=4||types.some(x=>/negociation|objection|contre.proposition/.test(x));
+  const lastActivity=Math.max(lastOutbound,lastInbound,...interactions.map(x=>new Date(x.date||0).getTime()),0);
+  if(lastOutbound && Date.now()-lastActivity>30*864e5) return 'reactivation';
   const hasProposal=etapeMax>=3||types.some(x=>/proposition envoyee|devis transmis|offre commerciale/.test(x));
+  const proposalAt=Math.max(...interactions.filter((x,i)=>/proposition envoyee|devis transmis|offre commerciale/.test(types[i])||(Number(x.etape)||0)>=3).map(x=>new Date(x.date||0).getTime()),0);
+  const hasNegotiation=etapeMax>=4||types.some(x=>/negociation|objection|contre.proposition/.test(x))||(hasProposal&&lastInbound>proposalAt);
   const hasDemo=etapeMax>=2||types.some(x=>/demo realisee|demonstration realisee|demo effectuee/.test(x));
   const hasDemoInvite=types.some(x=>/invitation.*demo|demo.*planifiee|rendez.vous demo/.test(x));
   if(hasNegotiation) return 'negotiation';
@@ -8949,7 +8952,6 @@ function msgEtapeHistorique(c){
   if(hasDemo) return 'post_demo';
   if(hasDemoInvite) return 'demo';
   if(inbound) return 'interest';
-  if(lastOutbound && Date.now()-lastOutbound>30*864e5 && (!lastInbound||lastInbound<lastOutbound)) return 'reactivation';
   return 'qualification';
 }
 /** N'applique une étape automatique que si tous les destinataires cochés sont au même stade. */
