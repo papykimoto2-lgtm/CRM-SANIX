@@ -158,7 +158,7 @@ async function poster(d: Deps, phoneId: string, token: string, payload: unknown)
 }
 
 // ───────────────────────── Envoi ─────────────────────────
-export type SendTemplateInput = { client_rid?: string | null; to: string; template: string; lang?: string; params?: unknown[]; preview: string; consent: boolean; allowRepeat?: boolean; buttonCode?: string };
+export type SendTemplateInput = { client_rid?: string | null; to: string; template: string; lang?: string; params?: unknown[]; preview: string; consent: boolean; imageUrl?: string; allowRepeat?: boolean; buttonCode?: string };
 /** Envoie un modèle approuvé à un prospect. `preview` = le texte tel que le destinataire le lira (conservé dans l'historique). */
 export async function sendTemplate(d: Deps, op: { user_id: string | null; nom: string }, i: SendTemplateInput): Promise<{ id: string; wa_message_id: string }> {
   if (i.consent !== true) throw new WaError(400, "Confirmez que le destinataire a accepté d'être contacté sur WhatsApp");
@@ -173,7 +173,10 @@ export async function sendTemplate(d: Deps, op: { user_id: string | null; nom: s
   // Modèle « Authentification » de Meta : le code figure aussi dans le bouton « Copier le code » (composant button, sous-type url).
   const bouton = i.buttonCode === undefined ? null : String(i.buttonCode);
   if (bouton !== null && !/^[A-Za-z0-9]{1,15}$/.test(bouton)) throw new WaError(400, "Code du bouton invalide (15 caractères alphanumériques maximum)");
+  const imageUrl = String(i.imageUrl ?? "").trim();
+  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new WaError(400, "URL de photo invalide");
   const components = [
+    ...(imageUrl ? [{ type: "header", parameters: [{ type: "image", image: { link: imageUrl } }] }] : []),
     ...(params.length ? [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }] : []),
     ...(bouton !== null ? [{ type: "button", sub_type: "url", index: "0", parameters: [{ type: "text", text: bouton }] }] : []),
   ];

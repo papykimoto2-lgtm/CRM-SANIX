@@ -25,7 +25,7 @@ Deno.serve(async (req) => {
     if (action === "send_template") {
       const r = await sendTemplate(deps, op, {
         client_rid: typeof body.client_rid === "string" ? body.client_rid.slice(0, 80) : null, to: String(body.to ?? ""), template: String(body.template ?? ""),
-        lang: typeof body.lang === "string" ? body.lang : "fr", params: Array.isArray(body.params) ? body.params : [], preview: String(body.preview ?? ""), consent: body.consent === true,
+        lang: typeof body.lang === "string" ? body.lang : "fr", params: Array.isArray(body.params) ? body.params : [], preview: String(body.preview ?? ""), consent: body.consent === true, imageUrl: typeof body.image_url === "string" ? body.image_url : undefined,
       });
       return json(req, { ok: true, ...r });
     }
