@@ -91,7 +91,7 @@ Deno.serve(async (req) => {
   try {
     const phone = phoneNorm(tel);
     const { data: existing, error: findError } = await db.from("ai_prospects")
-      .select("id, entreprise, resume_ia").eq("phone_norm", phone).maybeSingle();
+      .select("id, entreprise, resume_ia, crm_rid").eq("phone_norm", phone).maybeSingle();
     if (findError) throw new Error(findError.message);
 
     const context = [
@@ -140,14 +140,48 @@ Deno.serve(async (req) => {
       } else prospectId = created.id;
     }
 
-    // Déclenche le circuit normal de qualification des prospects et la prise en charge par les agents IA.
+    // Crée/relie le dossier client CRM avant l'événement : le routeur crm_h_crm_event attend entity=clients + rid.
+    let crmRid = existing?.crm_rid ?? null;
+    if (!crmRid) {
+      crmRid = "lg_" + prospectId.replace(/-/g, "");
+      const { data: clientWrite, error: clientError } = await db.rpc("crm_put", {
+        p_entity: "clients",
+        p_rid: crmRid,
+        p_patch: {
+          nom,
+          phone: tel,
+          email: "",
+          secteur: "Marketplace C-to-C",
+          adresse: "",
+          contact: nom,
+          statut: "prospect",
+          commercial: "IA",
+          valeur: 0,
+          notes: context,
+          source: "CI-LeGrenier",
+          interactions: [],
+        },
+        p_origin: "ia",
+        p_actor: "integration:ci-legrenier",
+        p_protect: false,
+        p_base: null,
+        p_client_ts: null,
+        p_natural: false,
+      });
+      if (clientError || !clientWrite) throw new Error("Création du dossier CRM : " + (clientError?.message ?? "échec"));
+      crmRid = String(clientWrite.rid ?? crmRid);
+      const { error: linkError } = await db.from("ai_prospects").update({ crm_rid: crmRid }).eq("id", prospectId).is("crm_rid", null);
+      if (linkError) throw new Error("Liaison prospect/CRM : " + linkError.message);
+    }
+
+    // Déclenche le circuit normal de qualification : le routeur CRM exige un dossier clients existant.
     const { error: emitError } = await db.rpc("crm_emit", {
       p_dir: "crm_to_ia",
       p_type: "crm.prospect.created",
-      p_entity: "prospects",
-      p_rid: prospectId,
+      p_entity: "clients",
+      p_rid: crmRid,
       p_key: "ci-legrenier:" + event.event_id + ":prospect",
-      p_payload: { nom, secteur: "Marketplace C-to-C", contexte: context, source: "ci-legrenier", prospect_id: prospectId },
+      p_payload: { _client_rid: crmRid, nom, secteur: "Marketplace C-to-C", contexte: context, source: "ci-legrenier", prospect_id: prospectId },
       p_prospect: prospectId,
       p_actor: "integration:ci-legrenier",
     });
