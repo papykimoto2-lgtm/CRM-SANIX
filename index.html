@@ -8964,11 +8964,15 @@ function msgRender(){
   const v=document.getElementById('view-messagerie'); if(!v) return;
   const SM=SanixMessagerie, email=_msg.canal==='email', res=_msg.cible=msgCiblage(), sel=msgSelection(res);
   const stageAuto=msgEtapeDominante(sel), stageEl=document.getElementById('msg-tpl-stage');
-  if(stageEl && stageEl.value!==stageAuto){
+  // Une étape n'est appliquée automatiquement que lorsqu'elle est réellement commune
+  // aux destinataires sélectionnés. Une sélection manuelle reste active si les étapes sont mixtes/vides.
+  if(stageEl && stageAuto && stageEl.value!==stageAuto){
     stageEl.value=stageAuto;
+    const segEl=document.getElementById('msg-tpl-seg');
+    if(segEl) segEl.value='';
     _msg.tplId=''; _msg.tplTexte='';
     msgRenderModeles();
-    const autoTpl=stageAuto?msgModeles().find(t=>t.stage===stageAuto&&t.canal===_msg.canal):null;
+    const autoTpl=msgModeles().find(t=>t.stage===stageAuto&&t.canal===_msg.canal);
     if(autoTpl) msgChoisirModele(autoTpl.id);
   }
   { const k=msgSegDominant(); if(k!==_msg.segReco){ _msg.segReco=k; msgRenderModeles(); } }   // modèles recommandés pour ces destinataires
@@ -9287,9 +9291,9 @@ function msgSegDominant(){
 function msgEtapeChange(){
   const stage=_msgG('msg-tpl-stage');
   const seg=document.getElementById('msg-tpl-seg');
-  // Les filtres « généraux » et « personnels » ne contiennent pas les modèles par étape.
-  if(seg && (seg.value==='gen' || seg.value==='perso')) seg.value='';
-  // Un changement d'étape est une demande explicite de charger un modèle correspondant.
+  // Le filtre logiciel/segment (1er contact) ne doit pas masquer les modèles de la bibliothèque par étape.
+  // Le choix explicite d'une étape commerciale prend donc la priorité sur le segment.
+  if(seg) seg.value='';
   _msg.tplId=''; _msg.tplTexte='';
   msgRenderModeles();
   if(!stage) return;
