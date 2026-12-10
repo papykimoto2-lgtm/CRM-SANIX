@@ -322,7 +322,7 @@ export async function accessToken(d: Deps): Promise<{ token: string; email: stri
 }
 
 // ───────────────────────── Envoi ─────────────────────────
-export type SendInput = { client_rid?: string | null; to: string; subject: string; body: string; from_name?: string; relance_jours?: number };
+export type SendInput = { client_rid?: string | null; to: string; subject: string; body: string; image_url?: string; from_name?: string; relance_jours?: number };
 export async function sendMail(d: Deps, op: { user_id: string | null; nom: string }, i: SendInput): Promise<{ id: string; thread_id: string | null }> {
   const to = String(i.to ?? "").trim(), subject = String(i.subject ?? "").trim(), body = String(i.body ?? "");
   if (!validEmail(to)) throw new GmailError(400, "Adresse du destinataire invalide");
@@ -335,7 +335,12 @@ export async function sendMail(d: Deps, op: { user_id: string | null; nom: strin
   if (await d.store.recentBounce(to, new Date(now.getTime() - JOURS_ADRESSE_MORTE * 86400e3).toISOString())) throw new GmailError(409, "Cette adresse a déjà renvoyé une erreur de distribution (adresse inexistante ou boîte pleine) : corrigez-la avant de réécrire");
   const { token, email } = await accessToken(d);
   const fromName = String(i.from_name ?? "").replace(/[\r\n"\\]/g, " ").trim().slice(0, 80) || undefined;
-  const raw = b64url(buildMime({ from: email, fromName, to, subject, text: body }));
+  const imageUrl = String(i.image_url ?? "").trim();
+  if (imageUrl && (!/^https:\/\//i.test(imageUrl) || imageUrl.length > 2048)) throw new GmailError(400, "URL de photo invalide");
+  const htmlBody = "<div style=\"font-family:Arial,sans-serif;white-space:pre-wrap\">" +
+    body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") +
+    (imageUrl ? "<br><br><img src=\"" + imageUrl.replace(/&/g, "&amp;").replace(/\\/g, "&#92;").replace(/\\\"/g, "&quot;") + "\" alt=\"Photo\" style=\"max-width:600px;width:100%;height:auto\">" : "") + "</div>";
+  const raw = b64url(buildMimeHtml({ from: email, fromName, to, subject, html: htmlBody }));
   const base: MailRow = { client_rid: i.client_rid ?? null, to_email: to, subject, body, sent_by: op.nom, sent_by_user: op.user_id, gmail_message_id: null, gmail_thread_id: null,
     status: "envoye", error: null, replied_at: null, reply_from: null, relance_apres_jours: jours, last_checked_at: null };
   const r = await d.fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ raw }) });
