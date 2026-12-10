@@ -9043,8 +9043,10 @@ async function msgEnvoyer(){
   const res=_msg.cible||msgCiblage(), sel=msgSelection(res), p=msgPret(sel);
   if(!p.ok){ showToast('❌ '+p.raison,'error'); return; }
   const SM=SanixMessagerie, email=_msg.canal==='email', photo=msgPhotoActuelle();
-  if(photo && ((!email && !msgDirect()) || (email && !gmailConnecte()))){
-    showToast('📷 Ce modèle contient une photo. Pour la joindre automatiquement, activez l’envoi WhatsApp API ou connectez Gmail.', 'error'); return;
+  // Sans API, WhatsApp reste utilisable un par un : la photo est proposée à l'ouverture du chat.
+  // L'ajout automatique de la pièce jointe est réservé à l'API officielle.
+  if(photo && email && !gmailConnecte()){
+    showToast('📷 Connectez Gmail pour joindre automatiquement la photo ; sinon préparez l’e-mail manuellement.', 'error'); return;
   }
   if(msgDirect()) return msgEnvoiWa(sel);
   const items=sel.map(r=>Object.assign({c:r.c,cible:r.cible,image_url:photo},msgRempli(r.c)));
@@ -9119,6 +9121,7 @@ function msgFileRender(){
     +'<div style="font-weight:700;margin:2px 0">'+_msgEsc(x.c.nom)+' <span class="msg-sous">'+_msgEsc(email?x.cible:(waAnalyse(x.c.phone).affiche||x.cible))+'</span></div>'
     +(email?'<div style="font-size:12px"><b>Objet :</b> '+_msgEsc(x.objet)+'</div>':'')
     +'<div class="msg-apercu" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto">'+_msgEsc(x.corps)+'</div>'
+    +(!email&&x.image_url?'<div class="msg-apercu" style="margin-top:8px"><div class="msg-sous">📷 Photo à joindre manuellement dans WhatsApp :</div><img src="'+_msgEsc(x.image_url)+'" alt="Photo du modèle" style="display:block;max-width:220px;max-height:140px;object-fit:cover;border-radius:8px;margin-top:6px"><a class="btn btn-outline btn-sm" href="'+_msgEsc(x.image_url)+'" target="_blank" rel="noopener" style="display:inline-flex;margin-top:7px">↗ Ouvrir / enregistrer la photo</a></div>':'')
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn btn-primary" id="msg-btn-ouvrir" onclick="msgFileOuvrir()">'+(email?'📧 Ouvrir dans ma messagerie':'📱 Ouvrir WhatsApp')+'</button>'
     +'<button class="btn btn-outline" onclick="msgFilePasser()">⏭ Passer</button><button class="btn btn-outline" onclick="msgFileArreter()">⏹ Arrêter</button></div>'
     +'<div class="msg-sous" style="margin-top:6px">'+(email?'Votre messagerie s\'ouvre avec le message prêt : envoyez-le, puis revenez ici.':'WhatsApp s\'ouvre avec le message prêt : appuyez sur « Envoyer », puis revenez ici.')+'</div></div>';
