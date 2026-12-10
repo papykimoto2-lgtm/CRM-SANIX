@@ -9018,6 +9018,8 @@ function msgRender(){
     const m=msgRempli(sel[0].c);
     ap.innerHTML='<div class="msg-apercu"><div class="msg-sous">Aperçu pour <b>'+_msgEsc(sel[0].c.nom)+'</b> :</div>'+(email&&m.objet?'<div><b>Objet :</b> '+_msgEsc(m.objet)+'</div>':'')+'<div style="white-space:pre-wrap;overflow-wrap:anywhere">'+_msgEsc(m.corps)+'</div></div>';
   } else ap.innerHTML='';
+  const photo=msgPhotoActuelle();
+  if(photo) ap.innerHTML += '<div class="msg-apercu" style="margin-top:8px"><div class="msg-sous">📷 Photo du modèle — elle sera jointe à l’envoi API/Gmail direct.</div><img src="'+photo+'" alt="Photo du modèle" style="display:block;max-width:220px;max-height:130px;object-fit:cover;border-radius:8px;margin-top:6px"></div>';
   mq.innerHTML = (!p.ok && (p.manques || (direct && /variable/.test(p.raison)))) ? '<div class="msg-erreur">⚠️ '+_msgEsc(p.raison)+' L\'envoi est bloqué tant que le message n\'est pas complet.</div>' : '';
   if(!_msg.file && !_msg.enCours) msgEnvoiRender(sel,p);
 }
@@ -9032,13 +9034,20 @@ function msgEnvoiRender(sel,p){
 }
 
 // ── Envoi ──
+function msgPhotoActuelle(){
+  const t=msgModeles().find(x=>x.id===_msg.tplId);
+  return t && t.stage && t.stage!=='general' ? msgStagePhoto(t.stage) : '';
+}
 async function msgEnvoyer(){
   if(_msg.file||_msg.enCours) return;
   const res=_msg.cible||msgCiblage(), sel=msgSelection(res), p=msgPret(sel);
   if(!p.ok){ showToast('❌ '+p.raison,'error'); return; }
-  const SM=SanixMessagerie, email=_msg.canal==='email';
+  const SM=SanixMessagerie, email=_msg.canal==='email', photo=msgPhotoActuelle();
+  if(photo && ((!email && !msgDirect()) || (email && !gmailConnecte()))){
+    showToast('📷 Ce modèle contient une photo. Pour la joindre automatiquement, activez l’envoi WhatsApp API ou connectez Gmail.', 'error'); return;
+  }
   if(msgDirect()) return msgEnvoiWa(sel);
-  const items=sel.map(r=>Object.assign({c:r.c,cible:r.cible},msgRempli(r.c)));
+  const items=sel.map(r=>Object.assign({c:r.c,cible:r.cible,image_url:photo},msgRempli(r.c)));
   const mauvais=items.find(x=>SM.manques(x.corps+(email?'\n'+x.objet:'')).length);   // dernier contrôle, destinataire par destinataire
   if(mauvais){ showToast('❌ Message incomplet pour '+mauvais.c.nom+' : '+SM.manques(mauvais.corps+'\n'+mauvais.objet).join(', '),'error'); return; }
   if(email && gmailConnecte()) return msgEnvoiGmail(items);
@@ -9046,7 +9055,8 @@ async function msgEnvoyer(){
 }
 async function msgEnvoiWa(sel){
   const mod=msgModeleWa(); if(!mod) return;
-  const items=sel.map(r=>({c:r.c,cible:r.cible,params:waParams(r.c),preview:waApercu(mod,r.c)}));
+  const image_url=msgPhotoActuelle();
+  const items=sel.map(r=>({c:r.c,cible:r.cible,params:waParams(r.c),preview:waApercu(mod,r.c),image_url}));
   if(!confirm('Envoyer '+items.length+' message'+(items.length>1?'s':'')+' WhatsApp avec le modèle « '+mod.titre+' » ?\n\nVous confirmez que ces personnes ont accepté d\'être contactées sur WhatsApp. Chaque message délivré est facturé par Meta.\n\nCette action ne peut pas être annulée.')) return;
   const box=document.getElementById('msg-envoi');
   _msg.enCours=true; _msg.stop=false; let ok=0, ko=0, suite=0, interrompu='';
@@ -9056,7 +9066,7 @@ async function msgEnvoiWa(sel){
     box.innerHTML='<div class="msg-note">⚡ Envoi en cours : '+(i+1)+' / '+items.length+' — '+_msgEsc(x.c.nom)+' <button class="btn btn-outline btn-sm" style="font-size:11px;margin-left:8px" onclick="_msg.stop=true">⏹ Arrêter</button></div>';
     if(x.params.some(p=>!String(p).trim())){ ko++; msgTrace(x.c,'wa','api','echec',x.preview,'Variable du modèle vide : message non envoyé'); continue; }
     try{
-      await aisApi(_WA_FONC,{method:'POST',body:JSON.stringify({action:'send_template',client_rid:x.c._rid||null,to:x.cible,template:mod.nom,lang:mod.langue,params:x.params,preview:x.preview,consent:true}),timeout:45000});
+      await aisApi(_WA_FONC,{method:'POST',body:JSON.stringify({action:'send_template',client_rid:x.c._rid||null,to:x.cible,template:mod.nom,lang:mod.langue,params:x.params,preview:x.preview,consent:true,image_url:x.image_url||undefined}),timeout:45000});
       ok++; suite=0; msgTrace(x.c,'wa','api','envoye',x.preview);
     }catch(e){
       ko++; suite++; msgTrace(x.c,'wa','api','echec',x.preview,e.message);
@@ -9082,7 +9092,7 @@ async function msgEnvoiGmail(items){
     const x=items[i];
     box.innerHTML='<div class="msg-note">📤 Envoi en cours : '+(i+1)+' / '+l.partent+' — '+_msgEsc(x.c.nom)+' <button class="btn btn-outline btn-sm" style="font-size:11px;margin-left:8px" onclick="_msg.stop=true">⏹ Arrêter</button></div>';
     try{
-      await aisApi(_GM_FONC,{method:'POST',body:JSON.stringify({action:'send',client_rid:x.c._rid||null,to:x.cible,subject:x.objet,body:landingAjoute(x.corps,'email',x.c),from_name:g.nom+(g.societe?' — '+g.societe:''),relance_jours:4}),timeout:45000});
+      await aisApi(_GM_FONC,{method:'POST',body:JSON.stringify({action:'send',client_rid:x.c._rid||null,to:x.cible,subject:x.objet,body:landingAjoute(x.corps,'email',x.c),image_url:x.image_url||undefined,from_name:g.nom+(g.societe?' — '+g.societe:''),relance_jours:4}),timeout:45000});
       ok++; suite=0; msgTrace(x.c,'email','gmail','envoye',x.objet);
     }catch(e){
       ko++; suite++; msgTrace(x.c,'email','gmail','echec',x.objet,e.message);
