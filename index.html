@@ -2293,7 +2293,7 @@ Seriez-vous disponible pour une démonstration {rdv} ?
           <div class="card" style="margin-bottom:16px">
             <div class="card-header">
               <span class="card-title">📝 Modèles de messages</span>
-              <select class="form-input" id="msg-tpl-seg" onchange="msgRenderModeles()" style="width:auto;max-width:55%;font-size:11px"></select>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><select class="form-input" id="msg-tpl-seg" onchange="msgRenderModeles()" style="width:auto;max-width:48%;font-size:11px"></select><select class="form-input" id="msg-tpl-stage" onchange="msgRenderModeles()" style="width:auto;max-width:48%;font-size:11px"></select></div>
             </div>
             <div id="msg-templates" style="max-height:420px;overflow-y:auto"></div>
           </div>
@@ -8833,6 +8833,7 @@ function initMessagerie() {
   msgOptions('msg-f-etape', CONV_ETAPES.map((e,i)=>[String(i),i+' · '+e]), 'Toutes les étapes');
   const seg=[['','Tous les modèles'],['perso','Mes modèles'],['gen','Modèles généraux']].concat(Object.keys(FIRST_CONTACT_DEFAULT).map(k=>[k,'1er contact — '+FIRST_CONTACT_DEFAULT[k].label.split(' — ')[0]]));
   msgOptions('msg-tpl-seg', seg.slice(1), seg[0][1]);
+  msgOptions('msg-tpl-stage', MSG_STAGE_DEFS.map(s=>[s.id,s.label]), 'Toutes les étapes');
   msgRenderModeles(); msgRender(); renderMsgHistory();
   gmailRefresh().then(()=>{ if(!v.classList.contains('hidden')) msgRender(); }).catch(()=>{});
   waRefresh().then(()=>{ if(!v.classList.contains('hidden')) msgRender(); }).catch(()=>{});
@@ -9126,11 +9127,86 @@ function msgLogicielChange(){
     msgRenderModeles();
   }
 }
+
+// ── Bibliothèque de prospection : modèles pour toutes les étapes ──
+const MSG_STAGE_DEFS = [
+  {id:'qualification',label:'Qualification du besoin',icon:'🔎',color:'#0f766e'},
+  {id:'interest',label:'Intérêt confirmé',icon:'✨',color:'#7c3aed'},
+  {id:'demo',label:'Invitation à la démonstration',icon:'🖥️',color:'#2563eb'},
+  {id:'post_demo',label:'Après démonstration',icon:'📋',color:'#0891b2'},
+  {id:'proposal',label:'Proposition commerciale',icon:'📄',color:'#b45309'},
+  {id:'negotiation',label:'Négociation / objections',icon:'🤝',color:'#c2410c'},
+  {id:'decision',label:'Décision en attente',icon:'⏳',color:'#64748b'},
+  {id:'won',label:'Client gagné / démarrage',icon:'🎉',color:'#15803d'},
+  {id:'lost',label:'Prospect perdu / retour',icon:'💬',color:'#be123c'},
+  {id:'reactivation',label:'Réactivation / sans réponse',icon:'🔁',color:'#4f46e5'}
+];
+const MSG_STAGE_COPY = {
+  qualification:{
+    wa:'{salut} {destinataire}, pour vous présenter la bonne configuration de {logiciel}, j’aimerais comprendre vos priorités : quels sont aujourd’hui vos principaux défis de gestion ? Nous pourrons ensuite vous proposer une approche adaptée.\n\n{signature}',
+    email:'Objet : Comprendre vos besoins avant de vous présenter {logiciel}\n\n{salut} {destinataire},\n\nAfin de ne pas vous présenter des fonctionnalités inutiles, nous souhaitons d’abord comprendre votre organisation et vos priorités. Quels sont les points que vous souhaitez améliorer avec {logiciel} ?\n\nÀ partir de vos réponses, nous préparerons une présentation ciblée et les prochaines étapes.\n\nCordialement,\n{signature}'
+  },
+  interest:{
+    wa:'{salut} {destinataire}, merci pour l’intérêt porté à {logiciel}. Au regard de votre activité, nous pouvons vous montrer comment la solution répond à vos priorités, notamment : {pitch}\n\nSouhaitez-vous que nous préparions une démonstration ciblée ?\n\n{signature}',
+    email:'Objet : Les prochaines étapes pour {logiciel} chez {nom}\n\n{salut} {destinataire},\n\nMerci pour votre intérêt. Nous pouvons maintenant approfondir les fonctionnalités de {logiciel} les plus pertinentes pour votre activité :\n\n{pitch}\n\nLa prochaine étape proposée est une démonstration ciblée sur vos cas d’usage. Quel créneau vous conviendrait ?\n\nCordialement,\n{signature}'
+  },
+  demo:{
+    wa:'{salut} {destinataire}, je vous propose une démonstration personnalisée de {logiciel} afin de parcourir un scénario proche de votre activité. Comptez environ 20 minutes. {demo_line}Quel créneau vous conviendrait {rdv} ?\n\n{signature}',
+    email:'Objet : Démonstration personnalisée de {logiciel} — {nom}\n\n{salut} {destinataire},\n\nNous vous proposons une démonstration d’environ 20 minutes de {logiciel}, construite autour de vos besoins et de votre activité.\n\n{pitch}\n\n{demo_line}Merci de nous indiquer le créneau qui vous conviendrait pour cette présentation.\n\nCordialement,\n{signature}'
+  },
+  post_demo:{
+    wa:'{salut} {destinataire}, merci d’avoir participé à la présentation de {logiciel}. Quel point vous a paru le plus utile et quel sujet souhaitez-vous approfondir ? Votre retour nous permettra de préparer une proposition réellement adaptée. Prochaine étape : valider ensemble le périmètre fonctionnel.\n\n{signature}',
+    email:'Objet : Suite à notre démonstration de {logiciel}\n\n{salut} {destinataire},\n\nMerci pour le temps consacré à la démonstration. Pour préparer la suite, pourriez-vous nous préciser les fonctionnalités retenues, les éventuels points à clarifier et les personnes qui participeront à la décision ?\n\nProchaine étape : nous vous adresserons un périmètre fonctionnel et une proposition adaptés à vos priorités.\n\nCordialement,\n{signature}'
+  },
+  proposal:{
+    wa:'{salut} {destinataire}, comme convenu, nous vous transmettons la proposition pour {logiciel}. Elle précise le périmètre retenu, les conditions financières et les modalités de déploiement. Avez-vous pu la consulter ? Prochaine étape : un échange pour répondre à vos questions et confirmer les éléments à ajuster.\n\n{signature}',
+    email:'Objet : Proposition commerciale — {logiciel} pour {nom}\n\n{salut} {destinataire},\n\nÀ la suite de nos échanges, veuillez trouver notre proposition pour {logiciel}. Elle détaille le périmètre fonctionnel, les prestations, le calendrier indicatif et les conditions financières convenues.\n\nNous vous proposons un échange pour parcourir le document et traiter vos questions. Prochaine étape : valider ensemble la version définitive de la proposition.\n\nCordialement,\n{signature}'
+  },
+  negotiation:{
+    wa:'{salut} {destinataire}, merci pour votre retour sur notre proposition {logiciel}. Pour avancer, pouvez-vous nous préciser le point qui reste à ajuster : budget, périmètre, calendrier ou accompagnement ? Nous étudierons une option réaliste sans réduire les fonctions essentielles. Prochaine étape : convenir des conditions finales.\n\n{signature}',
+    email:'Objet : Ajustements de notre proposition {logiciel}\n\n{salut} {destinataire},\n\nNous avons bien noté vos observations. Afin de vous apporter une réponse précise, pourriez-vous nous confirmer les points à revoir (budget, périmètre, calendrier ou accompagnement) ?\n\nNous étudierons les ajustements possibles et vous soumettrons une version actualisée si nécessaire. Prochaine étape : validation des conditions finales par les deux parties.\n\nCordialement,\n{signature}'
+  },
+  decision:{
+    wa:'{salut} {destinataire}, je reviens vers vous concernant votre projet {logiciel}. Avez-vous pu prendre une décision ou reste-t-il un point à éclaircir ? Nous pouvons organiser un dernier échange avec les personnes concernées. Prochaine étape : confirmer votre décision et, si elle est favorable, planifier le démarrage.\n\n{signature}',
+    email:'Objet : Point de décision — Projet {logiciel} de {nom}\n\n{salut} {destinataire},\n\nNous souhaitons faire un point sur votre décision concernant {logiciel}. Votre projet est-il toujours d’actualité ? Un point technique, financier ou organisationnel reste-t-il à clarifier ?\n\nProchaine étape : confirmer votre orientation afin de planifier la suite ou de clôturer proprement le dossier.\n\nCordialement,\n{signature}'
+  },
+  won:{
+    wa:'{salut} {destinataire}, merci pour votre confiance et bienvenue chez SANIX AFRICA ! La prochaine étape pour {logiciel} est de confirmer le périmètre, les interlocuteurs, les accès et le calendrier de déploiement. Notre équipe vous accompagnera lors du paramétrage et de la prise en main.\n\n{signature}',
+    email:'Objet : Bienvenue — Démarrage de {logiciel} chez {nom}\n\n{salut} {destinataire},\n\nNous vous remercions pour votre confiance. Pour lancer {logiciel}, nous allons organiser une réunion de démarrage afin de confirmer le périmètre, les responsables, les données nécessaires, le calendrier et les modalités de formation.\n\nProchaine étape : convenir de la réunion de lancement et valider le plan de déploiement.\n\nCordialement,\n{signature}'
+  },
+  lost:{
+    wa:'{salut} {destinataire}, merci d’avoir étudié {logiciel} avec SANIX AFRICA. Nous prenons note de votre décision. Pour améliorer notre accompagnement, accepteriez-vous de nous indiquer le principal motif : budget, calendrier, solution concurrente ou besoin différent ? Nous respecterons votre choix et ne multiplierons pas les relances.\n\n{signature}',
+    email:'Objet : Votre retour sur notre proposition {logiciel}\n\n{salut} {destinataire},\n\nNous prenons note de votre décision concernant {logiciel} et vous remercions pour les échanges. Si vous l’acceptez, pourriez-vous nous indiquer le principal facteur ayant motivé votre choix ? Ce retour nous aidera à améliorer nos propositions.\n\nNous restons disponibles si votre situation évolue.\n\nCordialement,\n{signature}'
+  },
+  reactivation:{
+    wa:'{salut} {destinataire}, nous avions échangé au sujet de {logiciel}. Votre projet est-il toujours d’actualité ? Si vos priorités ont changé, nous pouvons actualiser notre proposition ou clôturer le suivi à votre demande. Prochaine étape : dites-nous simplement si vous souhaitez reprendre l’échange.\n\n{signature}',
+    email:'Objet : Reprise de contact — Votre projet {logiciel}\n\n{salut} {destinataire},\n\nNous reprenons contact à la suite de nos précédents échanges au sujet de {logiciel}. Votre projet est-il toujours d’actualité ou vos priorités ont-elles évolué ?\n\nSi vous le souhaitez, nous pouvons actualiser notre présentation. À défaut, nous clôturerons le suivi et ne vous relancerons plus.\n\nCordialement,\n{signature}'
+  }
+};
+for (const seg of Object.keys(FIRST_CONTACT_DEFAULT)) {
+  for (const stage of MSG_STAGE_DEFS) {
+    for (const canal of ['wa','email']) {
+      MSG_TEMPLATES.push({
+        canal,
+        titre:stage.label+' — '+FIRST_CONTACT_DEFAULT[seg].label.split(' — ')[0],
+        msg:MSG_STAGE_COPY[stage.id][canal],
+        fc:seg,
+        stage:stage.id
+      });
+    }
+  }
+}
+function msgStageIllustration(stageId){
+  const s=MSG_STAGE_DEFS.find(x=>x.id===stageId)||{icon:'💬',color:'#64748b',label:'Message'};
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 96 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="'+s.color+'" stop-opacity=".22"/><stop offset="1" stop-color="'+s.color+'" stop-opacity=".06"/></linearGradient></defs><rect x="1" y="1" width="94" height="62" rx="12" fill="url(#g)" stroke="'+s.color+'" stroke-opacity=".35"/><circle cx="48" cy="32" r="21" fill="'+s.color+'" fill-opacity=".12"/><text x="48" y="42" font-size="27" text-anchor="middle">'+s.icon+'</text></svg>';
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+}
+
 function msgModeles(){
   const perso=(CONFIG.messagerieModeles||[]).map(m=>({id:'u'+m.id,rid:m.id,canal:m.canal,titre:m.titre,msg:m.msg,seg:'perso',perso:true}));
-  const base=MSG_TEMPLATES.map((t,i)=>({id:'b'+i,canal:t.canal,titre:t.titre,msg:t.msg,seg:t.fc||'gen'}));
-  const seg=_msgG('msg-tpl-seg');
-  const reco=msgSegDominant(), l=perso.concat(base).filter(t=>t.canal===_msg.canal && (!seg || t.seg===seg));
+  const base=MSG_TEMPLATES.map((t,i)=>({id:'b'+i,canal:t.canal,titre:t.titre,msg:t.msg,seg:t.fc||'gen',stage:t.stage||'general'}));
+  const seg=_msgG('msg-tpl-seg'), stage=_msgG('msg-tpl-stage');
+  const reco=msgSegDominant(), l=perso.concat(base).filter(t=>t.canal===_msg.canal && (!seg || t.seg===seg) && (!stage || t.stage===stage));
   l.forEach(t=>{ t.reco = !!reco && reco!=='generic' && t.seg===reco; });
   return l.filter(t=>t.reco).concat(l.filter(t=>!t.reco));   // le modèle du segment des destinataires passe en tête
 }
