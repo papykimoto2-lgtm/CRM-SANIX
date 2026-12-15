@@ -97,6 +97,11 @@ footer b{color:var(--txt)}
       { id: 7, client_id: 6, plaque: '1007 DEMO 01', marque: 'Nissan', modele: 'Qashqai', annee: 2015, km: 131000, couleur: 'Bleu' },
       { id: 8, client_id: 1, plaque: '1008 DEMO 01', marque: 'Suzuki', modele: 'Swift', annee: 2012, km: 176000, couleur: 'Argent' }
     ];
+    /* Carnet d'entretien : historique fictif (retards, échéances proches, à jour) */
+    function cn(id, op, ago, km, det, mont, tech) { return { id: 'CN-D' + id + op, op: op, date: day(-ago), km: km, detail: det, montant: mont, tech: tech }; }
+    vehicles[0].carnet = { kmLog: [], entries: [ cn(1, 'filtre_air', 300, 118000, 'Filtre à air', 8000, 'Ibrahim Démo'), cn(1, 'freins', 400, 120000, 'Plaquettes avant', 45000, 'Kouamé Démo'), cn(1, 'clim', 400, 121000, 'Recharge gaz', 25000, 'Moussa Démo'), cn(1, 'courroie', 900, 90000, 'Kit distribution', 120000, 'Kouamé Démo') ] };
+    vehicles[2].carnet = { kmLog: [], entries: [ cn(3, 'revision', 200, 175000, 'Révision 175 000 km', 95000, 'Ibrahim Démo'), cn(3, 'courroie', 900, 90000, 'Kit distribution', 130000, 'Kouamé Démo'), cn(3, 'batterie', 1500, 120000, 'Batterie 100 Ah', 60000, 'Moussa Démo'), cn(3, 'vidange', 40, 183500, 'Vidange 10W40', 40000, 'Ibrahim Démo') ] };
+    vehicles[1].carnet = { kmLog: [], entries: [ cn(2, 'vidange', 60, 90000, 'Vidange + filtre à huile', 35000, 'Moussa Démo'), cn(2, 'pneus', 100, 93000, 'Permutation des pneus', 10000, 'Ibrahim Démo'), cn(2, 'filtre_hab', 30, 97000, "Filtre d'habitacle", 12000, 'Ibrahim Démo') ] };
     function veh(id) { return vehicles.filter(function (v) { return v.id === id; })[0]; }
     function cli(id) { return clients.filter(function (c) { return c.id === id; })[0]; }
     function or(n, vid, type, statut, montant, tech, dAgo, remise, prio, desc) {

@@ -630,6 +630,7 @@ body:has(#app:not(.show)) { padding-bottom: 0 !important; }
 <script defer src="etats.js"></script>
 <script defer src="pilotage.js"></script>
 <script defer src="qr.js"></script>
+<script defer src="carnet.js"></script>
 <script defer src="impression.js"></script>
 <script defer src="install.js"></script>
 <script defer src="essai.js"></script>
@@ -5213,6 +5214,7 @@ body:has(#app:not(.show)) { padding-bottom: 0 !important; }
       <button class="fv-tab"        onclick="switchFvTab('timeline')" data-tab="timeline">📅 Historique</button>
       <button class="fv-tab"        onclick="switchFvTab('or')"       data-tab="or">🔧 Interventions</button>
       <button class="fv-tab"        onclick="switchFvTab('entretien')"data-tab="entretien">🛢️ Entretiens</button>
+      <button class="fv-tab"        onclick="switchFvTab('carnet')"   data-tab="carnet">📘 Carnet</button>
       <button class="fv-tab"        onclick="switchFvTab('vt')"       data-tab="vt">📋 Visites Tech.</button>
       <button class="fv-tab"        onclick="switchFvTab('notes')"    data-tab="notes">📝 Notes méca</button>
       <button class="fv-tab"        onclick="switchFvTab('qr')"       data-tab="qr">&#x1F4F1; QR Code</button>
@@ -5224,6 +5226,7 @@ body:has(#app:not(.show)) { padding-bottom: 0 !important; }
       <div id="fv-tab-timeline"  style="display:none"></div>
       <div id="fv-tab-or"        style="display:none"></div>
       <div id="fv-tab-entretien" style="display:none"></div>
+      <div id="fv-tab-carnet"    style="display:none"></div>
       <div id="fv-tab-vt"        style="display:none"></div>
       <div id="fv-tab-notes"     style="display:none"></div>
       <div id="fv-tab-qr"        style="display:none"></div>
