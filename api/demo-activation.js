@@ -4,6 +4,8 @@
 // Variables Vercel (facultatives) : SANIX_CRM_URL (défaut : projet CRM) ; DEMO_GATE_OFF=1 (coupe la barrière sur toutes les démos).
 const CRM_URL = (process.env.SANIX_CRM_URL || "https://izgpvhwhbrgeagjfhfli.supabase.co").replace(/\/$/, "");
 const SLUG = /^[a-z0-9][a-z0-9-]{1,60}$/;
+// Démos en accès libre (sans inscription ni code) : défaut + variable Vercel DEMO_LIBRES (slugs séparés par des virgules).
+const LIBRES = ["immosuite-erp"].concat(String(process.env.DEMO_LIBRES || "").split(",")).map((x) => x.trim()).filter(Boolean);
 const COMPTE = /^[a-f0-9-]{16,64}$/;
 const txt = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n);
 const memeOrigine = (req) => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === String(req.headers.host || ""); } catch { return false; } };
@@ -14,7 +16,7 @@ module.exports = async function handler(req, res) {
   try {
     if (req.method === "GET") {
       const slug = txt(req.query && req.query.logiciel, 61);
-      return rep(200, { actif: SLUG.test(slug) && process.env.DEMO_GATE_OFF !== "1" });
+      return rep(200, { actif: SLUG.test(slug) && process.env.DEMO_GATE_OFF !== "1" && !LIBRES.includes(slug) });
     }
     if (req.method !== "POST") return rep(405, { error: "Méthode non autorisée" });
     if (!memeOrigine(req)) return rep(403, { error: "Origine refusée" });
